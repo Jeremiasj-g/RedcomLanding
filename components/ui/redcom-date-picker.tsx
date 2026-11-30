@@ -1,5 +1,7 @@
 "use client";
 
+import { es } from "date-fns/locale";
+import { RedcomSelect, RedcomSearchableSelect } from "@/components/ui/redcom-select";
 import { CalendarDays, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -106,6 +108,25 @@ export function RedcomDatePicker({
   };
 
   const today = new Date();
+  const startMonth = min ?? new Date(today.getFullYear() - 100, 0, 1);
+  const endMonth = max ?? new Date(today.getFullYear() + 10, 11, 1);
+  const clampMonth = (date: Date) => {
+    const month = new Date(date.getFullYear(), date.getMonth(), 1);
+    const first = new Date(startMonth.getFullYear(), startMonth.getMonth(), 1);
+    const last = new Date(endMonth.getFullYear(), endMonth.getMonth(), 1);
+    return month < first ? first : month > last ? last : month;
+  };
+  const [visibleMonth, setVisibleMonth] = useState(() => clampMonth(selected ?? today));
+  const monthOptions = Array.from({ length: 12 }, (_, index) => ({
+    value: String(index),
+    label: new Intl.DateTimeFormat("es-AR", { month: "long" }).format(new Date(2024, index, 1)),
+    disabled: (visibleMonth.getFullYear() === startMonth.getFullYear() && index < startMonth.getMonth()) ||
+      (visibleMonth.getFullYear() === endMonth.getFullYear() && index > endMonth.getMonth()),
+  }));
+  const yearOptions = Array.from({ length: Math.max(0, endMonth.getFullYear() - startMonth.getFullYear() + 1) }, (_, index) => {
+    const year = String(endMonth.getFullYear() - index);
+    return { value: year, label: year };
+  });
   const todayDisabled = isOutOfRange(today);
   const accentClasses =
     accent === "teal"
@@ -123,7 +144,7 @@ export function RedcomDatePicker({
         };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={next => { if (next) setVisibleMonth(clampMonth(selected ?? today)); setOpen(next); }}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -158,13 +179,19 @@ export function RedcomDatePicker({
         align="start"
         sideOffset={8}
         className={cn(
-          "z-[240] w-auto rounded-3xl border p-2 shadow-[0_22px_60px_rgba(0,0,0,.28)]",
+          "z-[240] w-auto max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-2xl border p-2 shadow-[0_18px_45px_rgba(15,23,42,.16)] duration-200 motion-reduce:animate-none",
           surface === "dark"
             ? "border-white/10 bg-[#1c1c1e] text-[#f5f5f7]"
             : "border-slate-200 bg-white",
         )}
       >
+        {yearSelection && <div className="grid grid-cols-[1fr_1fr] gap-2 px-3 pt-2">
+          <RedcomSelect aria-label="Mes del calendario" accent="neutral" surface={surface} value={String(visibleMonth.getMonth())} options={monthOptions} onValueChange={month => setVisibleMonth(clampMonth(new Date(visibleMonth.getFullYear(), Number(month), 1)))} className="h-9 rounded-xl capitalize" contentClassName="z-[280] capitalize" />
+          <RedcomSearchableSelect aria-label="Año del calendario" accent="neutral" surface={surface} value={String(visibleMonth.getFullYear())} options={yearOptions} onValueChange={year => setVisibleMonth(clampMonth(new Date(Number(year), visibleMonth.getMonth(), 1)))} searchPlaceholder="Buscar año..." className="h-9 rounded-xl" />
+        </div>}
         <Calendar
+          locale={es}
+          weekStartsOn={1}
           mode="single"
           selected={selected}
           onSelect={(date) => {
@@ -177,13 +204,15 @@ export function RedcomDatePicker({
             ...(max ? [{ after: max }] : []),
           ]}
           defaultMonth={selected}
-          captionLayout={yearSelection ? "dropdown" : "label"}
-          startMonth={yearSelection ? min : undefined}
-          endMonth={yearSelection ? max : undefined}
+          captionLayout="label"
+          month={yearSelection ? visibleMonth : undefined}
+          onMonthChange={yearSelection ? date => setVisibleMonth(clampMonth(date)) : undefined}
+          startMonth={yearSelection ? startMonth : undefined}
+          endMonth={yearSelection ? endMonth : undefined}
           className={cn(
             surface === "dark"
               ? "bg-transparent text-[#f5f5f7] [--cell-size:2.15rem] [&_[data-day]]:text-white/[0.84] [&_[data-day]:hover]:bg-white/[0.08] [&_[data-day]:hover]:text-white [&_[data-day][data-selected-single=true]]:bg-[#0a84ff] [&_[data-day][data-selected-single=true]]:text-white"
-              : "",
+              : "bg-transparent",
           )}
           classNames={{
             month_caption:
