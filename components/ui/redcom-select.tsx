@@ -243,10 +243,19 @@ export function RedcomSearchableSelect({
   "aria-label": ariaLabel,
 }: RedcomSearchableSelectProps) {
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
   const listboxId = useId();
   const multiple = multipleValues !== undefined;
   const isSelected = (key: string) => multiple ? multipleValues.includes(key) : key === value;
-  const enabledKeys = [...new Set(options.filter(option => !option.disabled).map(option => option.value))];
+  const scopedBulk = multiple && allowSelectAll;
+  const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es').trim();
+  const query = normalize(search);
+  const visibleOptions = scopedBulk && query
+    ? options.filter(option => normalize([option.label, option.value, ...(option.keywords ?? [])].join(' ')).includes(query))
+    : options;
+  const enabledKeys = [...new Set(visibleOptions.filter(option => !option.disabled).map(option => option.value))];
+  const enabledKeySet = new Set(enabledKeys);
+  const hasSelectedResults = multiple && multipleValues.some(key => enabledKeySet.has(key));
   const allSelected = multiple && enabledKeys.length > 0 && enabledKeys.every(key => multipleValues.includes(key));
   const selectedOption = options.find((option) => isSelected(option.value));
   const styles = accentStyles[accent];
@@ -258,10 +267,11 @@ export function RedcomSearchableSelect({
     }
     onValueChange(nextValue);
     setOpen(false);
+    setSearch('');
   }
 
   return (
-    <Popover.Root open={open} onOpenChange={disabled ? undefined : setOpen}>
+    <Popover.Root open={open} onOpenChange={disabled ? undefined : next => { setOpen(next); if (!next) setSearch(''); }}>
       <Popover.Trigger asChild>
         <button
           type="button"
@@ -321,11 +331,13 @@ export function RedcomSearchableSelect({
               : "border-slate-200 bg-white text-slate-900",
           )}
         >
-          <Command loop>
+          <Command loop shouldFilter={!scopedBulk}>
             <div className="flex items-center gap-2 border-b border-slate-100 px-2.5">
               <Search className="h-4 w-4 shrink-0 text-slate-400" />
               <Command.Input
                 autoFocus
+                value={search}
+                onValueChange={setSearch}
                 placeholder={searchPlaceholder}
                 className={cn(
                   "h-11 min-w-0 flex-1 bg-transparent text-sm font-medium outline-none",
@@ -336,8 +348,8 @@ export function RedcomSearchableSelect({
 
             {multiple && allowSelectAll && (
               <div className={cn("flex items-center justify-between gap-2 border-b px-2 py-2", surface === "dark" ? "border-white/10" : "border-slate-100")}>
-                <button type="button" disabled={!enabledKeys.length || allSelected || disabled} onClick={() => onMultipleValuesChange?.([...new Set([...multipleValues, ...enabledKeys])])} className={cn("rounded-lg px-3 py-2 text-sm font-semibold outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-slate-400 disabled:opacity-50", surface === "dark" ? "hover:bg-white/10" : "text-slate-800 hover:bg-slate-100")}>Seleccionar todos</button>
-                <button type="button" disabled={!multipleValues.length || disabled} onClick={() => onMultipleValuesChange?.([])} className={cn("rounded-lg px-3 py-2 text-xs font-medium outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-slate-400 disabled:opacity-50", surface === "dark" ? "hover:bg-white/10" : "text-slate-600 hover:bg-slate-100")}>Deseleccionar todos</button>
+                <button type="button" disabled={!enabledKeys.length || allSelected || disabled} onClick={() => onMultipleValuesChange?.([...new Set([...multipleValues, ...enabledKeys])])} className={cn("rounded-lg px-3 py-2 text-sm font-semibold outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-slate-400 disabled:opacity-50", surface === "dark" ? "hover:bg-white/10" : "text-slate-800 hover:bg-slate-100")}>{query ? 'Seleccionar resultados' : 'Seleccionar todos'}</button>
+                <button type="button" disabled={!hasSelectedResults || disabled} onClick={() => onMultipleValuesChange?.(multipleValues.filter(key => !enabledKeySet.has(key)))} className={cn("rounded-lg px-3 py-2 text-xs font-medium outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-slate-400 disabled:opacity-50", surface === "dark" ? "hover:bg-white/10" : "text-slate-600 hover:bg-slate-100")}>{query ? 'Deseleccionar resultados' : 'Deseleccionar todos'}</button>
               </div>
             )}
             <Command.List id={listboxId} className="max-h-[min(18rem,calc(var(--radix-popover-content-available-height)-8rem))] overflow-y-auto py-1 outline-none">
@@ -345,7 +357,7 @@ export function RedcomSearchableSelect({
                 {emptyMessage}
               </Command.Empty>
 
-              {options.map((option) => (
+              {visibleOptions.map((option) => (
                 <Command.Item
                   key={option.value}
                   value={option.label + (multiple ? ' '+option.value : '')}
