@@ -187,13 +187,13 @@ export default function CommercialSellerPasswords({snapshot,loading,importChange
    </DialogContent>
   </Dialog>
   <Dialog open={!!hireTarget} onOpenChange={open=>{if(!open)closeHireDate();}}>
-   <DialogContent className="max-w-md rounded-2xl bg-white">
+   <DialogContent className="max-h-[85vh] overflow-y-auto max-w-md rounded-2xl bg-white">
     <DialogHeader><DialogTitle>Fecha de ingreso</DialogTitle>
      <DialogDescription>{hireTarget?String(hireTarget.code).padStart(2,'0')+' '+hireTarget.name:''} · Titular actual</DialogDescription>
     </DialogHeader>
     <div className="space-y-2">
      <label className="block text-sm font-medium text-slate-700">Ingreso a la empresa</label>
-     <RedcomDatePicker value={hireDate} onChange={setHireDate} maxDate={format(new Date(),'yyyy-MM-dd')} minDate="1900-01-01" yearSelection clearable disabled={busy} aria-label="Fecha de ingreso del vendedor" className="rounded-xl"/>
+     <RedcomDatePicker value={hireDate} onChange={setHireDate} maxDate={format(new Date(),'yyyy-MM-dd')} minDate="1900-01-01" yearSelection inline clearable disabled={busy} aria-label="Fecha de ingreso del vendedor" className="rounded-xl"/>
      <p className="text-xs text-slate-500">Al rotar el titular del código, esta fecha se borrará automáticamente.</p>
     </div>
     <DialogFooter>
