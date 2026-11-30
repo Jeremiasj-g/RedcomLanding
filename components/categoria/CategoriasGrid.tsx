@@ -20,14 +20,13 @@ import { useSearchParams, usePathname } from 'next/navigation';
 import { getBranchKeyFromPath } from '@/utils/branchFromPath';
 
 export default function CategoriasGrid() {
-  // ✅ Live (siempre lo mantenemos)
-  const live = useCategoriasVendedoresFromPath();
 
   // ✅ Snapshot params
   const search = useSearchParams();
   const pathname = usePathname();
 
   const snapshotEnabled = search.get('snapshot') === '1';
+  const live = useCategoriasVendedoresFromPath(!snapshotEnabled);
   const snapshotYear = Number(search.get('year'));
   const snapshotMonth = Number(search.get('month'));
 

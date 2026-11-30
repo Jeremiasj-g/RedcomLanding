@@ -62,7 +62,7 @@ const normalizeCategoria = (raw: string | null | undefined): CategoriaKey => {
   return 'PLAN_MEJORA';
 };
 
-export function useCategoriasVendedores(branch: BranchKey) {
+export function useCategoriasVendedores(branch: BranchKey, enabled = true) {
   const url = useMemo(() => SHEETDB_ENDPOINTS[branch], [branch]);
 
   const [data, setData] = useState<VendedorCategoriaRow[]>([]);
@@ -70,6 +70,7 @@ export function useCategoriasVendedores(branch: BranchKey) {
   const [error, setError] = useState<string | null>(null);
 
   const fetcher = useCallback(async (signal?: AbortSignal) => {
+    if (!enabled) return;
     setLoading(true);
     setError(null);
 
@@ -98,7 +99,7 @@ export function useCategoriasVendedores(branch: BranchKey) {
     } finally {
       setLoading(false);
     }
-  }, [url]);
+  }, [url, enabled]);
 
   useEffect(() => {
     const ctrl = new AbortController();
