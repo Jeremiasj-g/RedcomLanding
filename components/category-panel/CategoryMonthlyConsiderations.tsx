@@ -155,7 +155,7 @@ export default function CategoryMonthlyConsiderations({
   <>
    <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
     <div><label className="mb-1.5 block text-xs font-medium text-slate-600">Vendedores</label>
-     <RedcomSearchableSelect aria-label="Seleccionar vendedores" multipleValues={selectedKeys} onMultipleValuesChange={selectSellers} onValueChange={()=>{}} disabled={saving||loadFailed} accent="neutral"
+     <RedcomSearchableSelect aria-label="Seleccionar vendedores" multipleValues={selectedKeys} allowSelectAll onMultipleValuesChange={selectSellers} onValueChange={()=>{}} disabled={saving||loadFailed} accent="neutral"
       options={choices.filter(c=>filtered.some(f=>f.key===c.key)||selectedKeys.includes(c.key)).map(c=>({value:c.key,label:c.label}))}
       placeholder="Seleccioná uno o varios vendedores" searchPlaceholder="Buscar vendedor, ID o sucursal..." className="h-11 w-full"/>
     </div>

@@ -210,6 +210,7 @@ export function RedcomSelect({
 type RedcomSearchableSelectProps = {
   value?: string;
   multipleValues?: readonly string[];
+  allowSelectAll?: boolean;
   onMultipleValuesChange?: (values: string[]) => void;
   options: readonly RedcomSelectOption[];
   onValueChange: (value: string) => void;
@@ -227,6 +228,7 @@ type RedcomSearchableSelectProps = {
 export function RedcomSearchableSelect({
   value,
   multipleValues,
+  allowSelectAll = false,
   onMultipleValuesChange,
   options,
   onValueChange,
@@ -244,6 +246,8 @@ export function RedcomSearchableSelect({
   const listboxId = useId();
   const multiple = multipleValues !== undefined;
   const isSelected = (key: string) => multiple ? multipleValues.includes(key) : key === value;
+  const enabledKeys = [...new Set(options.filter(option => !option.disabled).map(option => option.value))];
+  const allSelected = multiple && enabledKeys.length > 0 && enabledKeys.every(key => multipleValues.includes(key));
   const selectedOption = options.find((option) => isSelected(option.value));
   const styles = accentStyles[accent];
 
@@ -330,7 +334,13 @@ export function RedcomSearchableSelect({
               />
             </div>
 
-            <Command.List id={listboxId} className="max-h-72 overflow-y-auto py-1">
+            {multiple && allowSelectAll && (
+              <div className={cn("flex items-center justify-between gap-2 border-b px-2 py-2", surface === "dark" ? "border-white/10" : "border-slate-100")}>
+                <button type="button" disabled={!enabledKeys.length || allSelected || disabled} onClick={() => onMultipleValuesChange?.([...new Set([...multipleValues, ...enabledKeys])])} className={cn("rounded-lg px-3 py-2 text-sm font-semibold outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-slate-400 disabled:opacity-50", surface === "dark" ? "hover:bg-white/10" : "text-slate-800 hover:bg-slate-100")}>Seleccionar todos</button>
+                <button type="button" disabled={!multipleValues.length || disabled} onClick={() => onMultipleValuesChange?.([])} className={cn("rounded-lg px-3 py-2 text-xs font-medium outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-slate-400 disabled:opacity-50", surface === "dark" ? "hover:bg-white/10" : "text-slate-600 hover:bg-slate-100")}>Deseleccionar todos</button>
+              </div>
+            )}
+            <Command.List id={listboxId} className="max-h-[min(18rem,calc(var(--radix-popover-content-available-height)-8rem))] overflow-y-auto py-1 outline-none">
               <Command.Empty className="px-3 py-6 text-center text-sm font-semibold text-slate-500">
                 {emptyMessage}
               </Command.Empty>
@@ -345,6 +355,7 @@ export function RedcomSearchableSelect({
                   className={cn(
                     "relative flex min-h-10 cursor-pointer select-none items-center rounded-xl py-2 pl-3 pr-10 text-sm font-medium outline-none transition-colors data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-40",
                     surface === "dark" ? "text-white/[0.88]" : "text-slate-700",
+                    multiple && isSelected(option.value) && (surface === "dark" ? "bg-white/10" : "bg-slate-200/70 text-slate-950"),
                     surface === "dark"
                       ? "data-[selected=true]:bg-white/[0.07] data-[selected=true]:text-white"
                       : accent === "neutral"
@@ -356,10 +367,11 @@ export function RedcomSearchableSelect({
                           : "data-[selected=true]:bg-slate-950 data-[selected=true]:text-white",
                   )}
                 >
+                  {multiple && <span aria-hidden="true" className={cn("mr-3 grid h-5 w-5 shrink-0 place-items-center rounded-md border", isSelected(option.value) ? "border-slate-700 bg-slate-700 text-white" : surface === "dark" ? "border-white/30" : "border-slate-300 bg-white")}>{isSelected(option.value) && <Check className="h-3.5 w-3.5" strokeWidth={2.6} />}</span>}
                   <span className={cn("truncate", isSelected(option.value) && "font-semibold")}>
                     {option.label}
                   </span>
-                  {isSelected(option.value) ? (
+                  {!multiple && isSelected(option.value) ? (
                     <span
                       className={cn(
                         "absolute right-3 grid h-6 w-6 place-items-center rounded-lg",
