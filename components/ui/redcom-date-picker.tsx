@@ -3,7 +3,7 @@
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { es } from "date-fns/locale";
 import { CalendarDays, X, ChevronLeft, ChevronRight, ChevronDown } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -24,6 +24,8 @@ type Props = {
   maxDate?: string;
   yearSelection?: boolean;
   inline?: boolean;
+  editable?: boolean;
+  onInputValidityChange?: (valid: boolean) => void;
   "aria-label"?: string;
 };
 
@@ -53,6 +55,22 @@ function formatIsoDate(date: Date) {
   return `${year}-${month}-${day}`;
 }
 
+function numericDate(date: Date) {
+  return formatIsoDate(date).split("-").reverse().join("/");
+}
+function resolveYear(raw: string, currentYear: number) {
+  if (raw.length === 4) return Number(raw);
+  if (raw.length !== 2) return undefined;
+  const year = Math.floor(currentYear / 100) * 100 + Number(raw);
+  return year > currentYear ? year - 100 : year;
+}
+function parseTypedDate(raw: string, currentYear: number) {
+  const parts = raw.trim().match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2}|\d{4})$/);
+  if (!parts) return undefined;
+  const year = resolveYear(parts[3], currentYear);
+  if (year === undefined) return undefined;
+  return parseIsoDate(String(year).padStart(4,"0")+"-"+parts[2].padStart(2,"0")+"-"+parts[1].padStart(2,"0"));
+}
 function formatDisplayDate(date: Date) {
   return new Intl.DateTimeFormat("es-AR", {
     day: "2-digit",
@@ -74,9 +92,14 @@ export function RedcomDatePicker({
   maxDate,
   yearSelection = false,
   inline = false,
+  editable = false,
+  onInputValidityChange,
   "aria-label": ariaLabel,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [inputError, setInputError] = useState("");
+  const errorId = useId();
   const reducedMotion = useReducedMotion();
   const transition = { duration: reducedMotion ? 0 : 0.2, ease: "easeInOut" as const };
   const [direction, setDirection] = useState(0);
@@ -146,6 +169,37 @@ export function RedcomDatePicker({
     : view === "months" ? direction < 0 ? visibleMonth.getFullYear() <= startMonth.getFullYear() : visibleMonth.getFullYear() >= endMonth.getFullYear()
     : direction < 0 ? visibleMonth.getTime() <= clampMonth(startMonth).getTime() : visibleMonth.getTime() >= clampMonth(endMonth).getTime();
   const todayDisabled = isOutOfRange(today);
+  const editableInline = editable && inline;
+  const inputText = draft ?? (selected ? numericDate(selected) : "");
+  const typed = draft === null ? selected : parseTypedDate(draft,today.getFullYear());
+  const calendarSelection = editableInline && draft !== null ? (typed && !isOutOfRange(typed) ? typed : undefined) : selected;
+  const commitDate = (date?: Date) => {
+    setDraft(null); setInputError(""); onInputValidityChange?.(true);
+    onChange(date ? formatIsoDate(date) : "");
+  };
+  const updateDraft = (raw: string) => {
+    setDraft(raw); setOpen(true); setView("days"); setDirection(0);
+    if (!raw.trim() && clearable) {
+      setInputError(""); onInputValidityChange?.(true); onChange(""); return;
+    }
+    const parts = raw.trim().match(/^(\d{1,2})[-/](\d{1,2})(?:[-/](\d{0,4}))?$/);
+    if (parts) {
+      const month = Number(parts[2]);
+      const year = resolveYear(parts[3] ?? "",today.getFullYear()) ?? visibleMonth.getFullYear();
+      if (month >= 1 && month <= 12 && year >= startMonth.getFullYear() && year <= endMonth.getFullYear()) {
+        setVisibleMonth(clampMonth(new Date(year,month-1,1)));
+      }
+    }
+    const date = parseTypedDate(raw,today.getFullYear());
+    const valid = Boolean(date && !isOutOfRange(date));
+    onInputValidityChange?.(valid);
+    setInputError(valid ? "" : date ? "La fecha está fuera del período permitido." : "Ingresá una fecha válida (DD/MM/AAAA).");
+    if (date && valid) onChange(formatIsoDate(date));
+  };
+  const finishTyping = () => {
+    const date = parseTypedDate(inputText,today.getFullYear());
+    if ((date && !isOutOfRange(date)) || (!inputText.trim() && clearable)) setDraft(null);
+  };
   const accentClasses =
     accent === "teal"
       ? {
@@ -192,6 +246,19 @@ export function RedcomDatePicker({
           </span>
         </button>
   );
+  const editableTrigger = (
+    <div>
+      <div className={cn("flex h-11 w-full items-center gap-2 rounded-xl border px-3 transition-colors duration-200 motion-reduce:transition-none focus-within:ring-2 focus-within:ring-slate-300",surface === "dark" ? "border-white/10 bg-white/[0.04]" : "border-slate-200 bg-white",inputError && "border-rose-400",className)}>
+        <input type="text" autoComplete="off" maxLength={10} disabled={disabled} aria-label={ariaLabel ?? "Fecha"} aria-invalid={Boolean(inputError)} aria-describedby={inputError ? errorId : undefined} placeholder="DD/MM/AAAA" value={inputText}
+          onFocus={() => { if (!open) { setView("days"); setVisibleMonth(clampMonth(calendarSelection ?? today)); setOpen(true); } }}
+          onChange={event => updateDraft(event.target.value)} onBlur={finishTyping}
+          onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); finishTyping(); if (!inputError) setOpen(false); } else if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); setOpen(false); } }}
+          className="min-w-0 flex-1 bg-transparent text-sm font-medium tabular-nums outline-none placeholder:text-slate-400 disabled:opacity-50" />
+        <button type="button" disabled={disabled} aria-label={open ? "Cerrar calendario" : "Abrir calendario"} aria-expanded={open} onClick={() => { if (open) setOpen(false); else { setView("days"); setVisibleMonth(clampMonth(calendarSelection ?? visibleMonth)); setOpen(true); } }} className={cn(navClass,accentClasses.icon)}><CalendarDays className="h-4 w-4" /></button>
+      </div>
+      {inputError && <p id={errorId} role="status" className="mt-1 text-xs text-rose-600">{inputError}</p>}
+    </div>
+  );
   const viewKey = view === "years" ? `years-${yearPage}` : view === "months" ? `months-${visibleMonth.getFullYear()}` : `days-${visibleMonth.getFullYear()}-${visibleMonth.getMonth()}`;
   const panel = (
     <div className="w-full min-w-0">
@@ -215,10 +282,10 @@ export function RedcomDatePicker({
           locale={es}
           weekStartsOn={1}
           mode="single"
-          selected={selected}
+          selected={calendarSelection}
           onSelect={(date) => {
             if (!date || isOutOfRange(date)) return;
-            onChange(formatIsoDate(date));
+            commitDate(date);
             setOpen(false);
           }}
           disabled={[
@@ -294,7 +361,7 @@ export function RedcomDatePicker({
             type="button"
             onClick={() => {
               if (todayDisabled) return;
-              onChange(formatIsoDate(today));
+              commitDate(today);
               setOpen(false);
             }}
             disabled={todayDisabled}
@@ -312,10 +379,10 @@ export function RedcomDatePicker({
             <button
               type="button"
               onClick={() => {
-                onChange("");
+                commitDate();
                 setOpen(false);
               }}
-              disabled={!value}
+              disabled={!value && !draft}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors duration-200 motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-[0.40]",
                 surface === "dark"
@@ -330,6 +397,6 @@ export function RedcomDatePicker({
         </div>
     </div>
   );
-  if (inline) return <div>{trigger}<AnimatePresence initial={false}>{open && <motion.div key="inline-calendar" initial={{height:0,opacity:0}} animate={{height:"auto",opacity:1}} exit={{height:0,opacity:0}} transition={transition} className="overflow-hidden"><div className={cn("mt-2 rounded-xl border p-2",surface === "dark" ? "border-white/10 bg-[#1c1c1e]" : "border-slate-200 bg-white")}>{panel}</div></motion.div>}</AnimatePresence></div>;
+  if (inline) return <div>{editableInline ? editableTrigger : trigger}<AnimatePresence initial={false}>{open && <motion.div key="inline-calendar" initial={{height:0,opacity:0}} animate={{height:"auto",opacity:1}} exit={{height:0,opacity:0}} transition={transition} className="overflow-hidden"><div className={cn("mt-2 rounded-xl border p-2",surface === "dark" ? "border-white/10 bg-[#1c1c1e]" : "border-slate-200 bg-white")}>{panel}</div></motion.div>}</AnimatePresence></div>;
   return <Popover open={open} onOpenChange={openPicker}><PopoverTrigger asChild>{trigger}</PopoverTrigger><PopoverContent align="start" sideOffset={8} className={cn("z-[240] w-[320px] max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-2xl border p-2 duration-200 motion-reduce:animate-none",surface === "dark" ? "border-white/10 bg-[#1c1c1e]" : "border-slate-200 bg-white")}>{panel}</PopoverContent></Popover>;
 }

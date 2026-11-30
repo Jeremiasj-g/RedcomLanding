@@ -28,6 +28,7 @@ export default function CommercialSellerPasswords({snapshot,loading,importChange
  const [randomTarget,setRandomTarget]=useState<SellerIdentity|null>(null);
  const [hireTarget,setHireTarget]=useState<SellerIdentity|null>(null);
  const [hireDate,setHireDate]=useState('');
+ const [hireDateValid,setHireDateValid]=useState(true);
  const [initialHireDate,setInitialHireDate]=useState('');
  const [discardHire,setDiscardHire]=useState(false);
  const [bulkConfirm,setBulkConfirm]=useState(false);
@@ -53,7 +54,7 @@ export default function CommercialSellerPasswords({snapshot,loading,importChange
  },[]);
  useEffect(()=>{void load();},[load]);
  useEffect(()=>{
-  if(!busy&&!((manualTarget!==null)&&(manualPassword!==''||manualRepeat!==''))&&!(hireTarget&&hireDate!==initialHireDate))return;
+  if(!busy&&!((manualTarget!==null)&&(manualPassword!==''||manualRepeat!==''))&&!(hireTarget&&(!hireDateValid||hireDate!==initialHireDate)))return;
   const onBeforeUnload=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};
   window.addEventListener('beforeunload',onBeforeUnload);
   return()=>window.removeEventListener('beforeunload',onBeforeUnload);
@@ -72,7 +73,7 @@ export default function CommercialSellerPasswords({snapshot,loading,importChange
  const isRotation=(seller:SellerIdentity)=>rotationTarget!==null&&sellerKey(rotationTarget)===sellerKey(seller);
 
  const saveHireDate=async()=>{
-  if(!hireTarget||busy)return;
+  if(!hireTarget||busy||!hireDateValid)return;
   setBusy(true);
   try{
    await setCommercialVendorHireDate(hireTarget,hireDate||null);
@@ -84,7 +85,7 @@ export default function CommercialSellerPasswords({snapshot,loading,importChange
  };
  const closeHireDate=()=>{
   if(busy)return;
-  if(hireDate!==initialHireDate){setDiscardHire(true);return;}
+  if(!hireDateValid||hireDate!==initialHireDate){setDiscardHire(true);return;}
   setHireTarget(null);setHireDate('');setInitialHireDate('');
  };
  const setManual=async()=>{
@@ -166,7 +167,7 @@ export default function CommercialSellerPasswords({snapshot,loading,importChange
     if(action==='review'){setRotationTarget(seller);setRotationChoice(true);return;}
     if(action==='hire-date'){
       const initial=hireDates.get(sellerKey(seller))??'';
-      setHireTarget(seller);setHireDate(initial);setInitialHireDate(initial);return;
+      setHireDateValid(true);setHireTarget(seller);setHireDate(initial);setInitialHireDate(initial);return;
     }
     if(action==='manual'){setManualTarget(seller);setManualPassword('');setManualRepeat('');}
     else setRandomTarget(seller);
@@ -193,12 +194,12 @@ export default function CommercialSellerPasswords({snapshot,loading,importChange
     </DialogHeader>
     <div className="space-y-2">
      <label className="block text-sm font-medium text-slate-700">Ingreso a la empresa</label>
-     <RedcomDatePicker value={hireDate} onChange={setHireDate} maxDate={format(new Date(),'yyyy-MM-dd')} minDate="1900-01-01" yearSelection inline clearable disabled={busy} aria-label="Fecha de ingreso del vendedor" className="rounded-xl"/>
+     <RedcomDatePicker value={hireDate} onChange={setHireDate} maxDate={format(new Date(),'yyyy-MM-dd')} minDate="1900-01-01" yearSelection inline editable onInputValidityChange={setHireDateValid} clearable disabled={busy} aria-label="Fecha de ingreso del vendedor" className="rounded-xl"/>
      <p className="text-xs text-slate-500">Al rotar el titular del código, esta fecha se borrará automáticamente.</p>
     </div>
     <DialogFooter>
      <button type="button" disabled={busy} onClick={closeHireDate} className="h-10 rounded-xl border border-slate-200 px-4 text-sm text-slate-700 transition-colors duration-200 hover:bg-slate-50">Cancelar</button>
-     <button type="button" disabled={busy||hireDate===initialHireDate} onClick={()=>void saveHireDate()} className="h-10 rounded-xl bg-slate-900 px-4 text-sm font-medium text-white transition-colors duration-200 hover:bg-slate-800 disabled:opacity-40">{busy?'Guardando…':'Guardar fecha'}</button>
+     <button type="button" disabled={busy||!hireDateValid||hireDate===initialHireDate} onClick={()=>void saveHireDate()} className="h-10 rounded-xl bg-slate-900 px-4 text-sm font-medium text-white transition-colors duration-200 hover:bg-slate-800 disabled:opacity-40">{busy?'Guardando…':'Guardar fecha'}</button>
     </DialogFooter>
    </DialogContent>
   </Dialog>
