@@ -1,5 +1,6 @@
 "use client";
 
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { es } from "date-fns/locale";
 import { CalendarDays, X, ChevronLeft, ChevronRight, ChevronDown } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -76,6 +77,9 @@ export function RedcomDatePicker({
   "aria-label": ariaLabel,
 }: Props) {
   const [open, setOpen] = useState(false);
+  const reducedMotion = useReducedMotion();
+  const transition = { duration: reducedMotion ? 0 : 0.2, ease: "easeInOut" as const };
+  const [direction, setDirection] = useState(0);
   const [view, setView] = useState<"days" | "months" | "years">("days");
   const selected = useMemo(() => parseIsoDate(value), [value]);
   const min = useMemo(() => parseIsoDate(minDate), [minDate]);
@@ -127,12 +131,13 @@ export function RedcomDatePicker({
   }));
   const [yearPage, setYearPage] = useState(() => Math.floor((selected ?? today).getFullYear() / 12) * 12);
   const openPicker = (next: boolean) => {
-    if (next) { setVisibleMonth(clampMonth(selected ?? today)); setView("days"); }
+    if (next) { setDirection(0); setVisibleMonth(clampMonth(selected ?? today)); setView("days"); }
     setOpen(next);
   };
   const navClass = cn("grid h-9 w-9 shrink-0 place-items-center rounded-lg transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-slate-400 disabled:opacity-30 motion-reduce:transition-none", surface === "dark" ? "hover:bg-white/10" : "hover:bg-slate-100");
   const choiceClass = cn("rounded-lg py-2.5 text-sm font-medium transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-slate-400 disabled:opacity-30 motion-reduce:transition-none", surface === "dark" ? "hover:bg-white/10" : "hover:bg-slate-100");
   const move = (direction: number) => {
+    setDirection(direction);
     if (view === "years") setYearPage(y => y + direction * 12);
     else setVisibleMonth(clampMonth(new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + direction * (view === "months" ? 12 : 1), 1)));
   };
@@ -164,7 +169,7 @@ export function RedcomDatePicker({
           onClick={inline ? () => openPicker(!open) : undefined}
           aria-label={ariaLabel}
           className={cn(
-            "group flex h-11 w-full items-center justify-between gap-3 rounded-2xl border px-3 text-left text-sm font-medium outline-none transition-[border-color,background-color,box-shadow] duration-150 focus-visible:ring-4 data-[state=open]:ring-4 disabled:cursor-not-allowed disabled:opacity-50",
+            "group flex h-11 w-full items-center justify-between gap-3 rounded-2xl border px-3 text-left text-sm font-medium outline-none transition-[border-color,background-color,box-shadow] duration-200 motion-reduce:transition-none focus-visible:ring-4 data-[state=open]:ring-4 disabled:cursor-not-allowed disabled:opacity-50",
             surface === "dark"
               ? "border-white/10 bg-white/[0.04] text-[#f5f5f7] shadow-none disabled:bg-white/[0.03] disabled:text-white/[0.65]"
               : "border-slate-200 bg-white text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,.04)] disabled:bg-slate-100 disabled:text-slate-400",
@@ -187,20 +192,23 @@ export function RedcomDatePicker({
           </span>
         </button>
   );
+  const viewKey = view === "years" ? `years-${yearPage}` : view === "months" ? `months-${visibleMonth.getFullYear()}` : `days-${visibleMonth.getFullYear()}-${visibleMonth.getMonth()}`;
   const panel = (
     <div className="w-full min-w-0">
       {yearSelection && <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
         <button type="button" aria-label={view === "years" ? "Años anteriores" : view === "months" ? "Año anterior" : "Mes anterior"} className={navClass} disabled={atLimit(-1)} onClick={() => move(-1)}><ChevronLeft className="h-4 w-4" /></button>
-        <button type="button" className={cn(choiceClass,"flex items-center gap-1 px-3 capitalize")} onClick={() => { if (view === "days") setView("months"); else if (view === "months") { setYearPage(Math.floor(visibleMonth.getFullYear() / 12) * 12); setView("years"); } else setView("days"); }} aria-label={view === "days" ? "Elegir mes y año" : view === "months" ? "Elegir año" : "Volver a días"}>
+        <button type="button" className={cn(choiceClass,"flex items-center gap-1 px-3 capitalize")} onClick={() => { setDirection(0); if (view === "days") setView("months"); else if (view === "months") { setYearPage(Math.floor(visibleMonth.getFullYear() / 12) * 12); setView("years"); } else setView("days"); }} aria-label={view === "days" ? "Elegir mes y año" : view === "months" ? "Elegir año" : "Volver a días"}>
           {view === "days" ? new Intl.DateTimeFormat("es-AR", {month:"long",year:"numeric"}).format(visibleMonth) : view === "months" ? visibleMonth.getFullYear() : yearPage + " – " + (yearPage + 11)} <ChevronDown className="h-4 w-4" />
         </button>
         <button type="button" aria-label={view === "years" ? "Años siguientes" : view === "months" ? "Año siguiente" : "Mes siguiente"} className={navClass} disabled={atLimit(1)} onClick={() => move(1)}><ChevronRight className="h-4 w-4" /></button>
       </div>}
+      <motion.div layout={reducedMotion ? false : "size"} transition={transition} className="relative overflow-hidden">
+        <motion.div key={yearSelection ? viewKey : "calendar"} initial={reducedMotion ? false : {opacity:0,x:direction*8,y:direction===0?4:0}} animate={{opacity:1,x:0,y:0}} transition={transition}>
       {yearSelection && view === "months" && <div className="grid grid-cols-3 gap-1 px-2 py-3">
-        {monthOptions.map(option => <button key={option.value} type="button" disabled={option.disabled} aria-pressed={Number(option.value) === visibleMonth.getMonth()} className={cn(choiceClass,"capitalize",Number(option.value) === visibleMonth.getMonth() && "bg-slate-800 text-white hover:bg-slate-700")} onClick={() => { setVisibleMonth(clampMonth(new Date(visibleMonth.getFullYear(),Number(option.value),1))); setView("days"); }}>{option.label.slice(0,3)}</button>)}
+        {monthOptions.map(option => <button key={option.value} type="button" disabled={option.disabled} aria-pressed={Number(option.value) === visibleMonth.getMonth()} className={cn(choiceClass,"capitalize",Number(option.value) === visibleMonth.getMonth() && "bg-slate-800 text-white hover:bg-slate-700")} onClick={() => { setDirection(0); setVisibleMonth(clampMonth(new Date(visibleMonth.getFullYear(),Number(option.value),1))); setView("days"); }}>{option.label.slice(0,3)}</button>)}
       </div>}
       {yearSelection && view === "years" && <div className="grid grid-cols-3 gap-1 px-2 py-3">
-        {Array.from({length:12},(_,i)=>yearPage+i).map(year=><button key={year} type="button" disabled={year < startMonth.getFullYear() || year > endMonth.getFullYear()} aria-pressed={year === visibleMonth.getFullYear()} className={cn(choiceClass,"tabular-nums",year === visibleMonth.getFullYear() && "bg-slate-800 text-white hover:bg-slate-700")} onClick={()=>{setVisibleMonth(clampMonth(new Date(year,visibleMonth.getMonth(),1)));setView("months");}}>{year}</button>)}
+        {Array.from({length:12},(_,i)=>yearPage+i).map(year=><button key={year} type="button" disabled={year < startMonth.getFullYear() || year > endMonth.getFullYear()} aria-pressed={year === visibleMonth.getFullYear()} className={cn(choiceClass,"tabular-nums",year === visibleMonth.getFullYear() && "bg-slate-800 text-white hover:bg-slate-700")} onClick={()=>{setDirection(0);setVisibleMonth(clampMonth(new Date(year,visibleMonth.getMonth(),1)));setView("months");}}>{year}</button>)}
       </div>}
       {(!yearSelection || view === "days") &&
         <Calendar
@@ -222,9 +230,11 @@ export function RedcomDatePicker({
           hideNavigation={yearSelection}
           month={yearSelection ? visibleMonth : undefined}
           onMonthChange={yearSelection ? date => setVisibleMonth(clampMonth(date)) : undefined}
+          animate={!yearSelection && !reducedMotion}
           startMonth={yearSelection ? startMonth : undefined}
           endMonth={yearSelection ? endMonth : undefined}
           className={cn(
+            "[--rdp-animation_duration:0.2s] [&_[data-day]]:transition-colors [&_[data-day]]:duration-200 motion-reduce:[&_[data-day]]:transition-none",
             surface === "dark"
               ? "bg-transparent text-[#f5f5f7] [--cell-size:2.15rem] [&_[data-day]]:text-white/[0.84] [&_[data-day]:hover]:bg-white/[0.08] [&_[data-day]:hover]:text-white [&_[data-day][data-selected-single=true]]:bg-[#0a84ff] [&_[data-day][data-selected-single=true]]:text-white"
               : yearSelection ? "w-full bg-transparent p-2 [&_[data-day]]:mx-auto [&_[data-day]]:h-9 [&_[data-day]]:w-9 [&_[data-day]]:min-w-0 [&_[data-day]]:rounded-lg" : "bg-transparent",
@@ -273,6 +283,8 @@ export function RedcomDatePicker({
                 : accentClasses.selected,
           }}
         />}
+        </motion.div>
+      </motion.div>
 
         <div className={cn(
           "flex items-center justify-between border-t px-2 pb-1 pt-2",
@@ -287,7 +299,7 @@ export function RedcomDatePicker({
             }}
             disabled={todayDisabled}
             className={cn(
-              "rounded-xl px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40",
+              "rounded-xl px-3 py-2 text-xs font-medium transition-colors duration-200 motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-40",
               surface === "dark"
                 ? "text-white/[0.80] hover:bg-white/[0.06] hover:text-white"
                 : "text-slate-600 hover:bg-slate-100 hover:text-slate-950",
@@ -305,7 +317,7 @@ export function RedcomDatePicker({
               }}
               disabled={!value}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-[0.40]",
+                "inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors duration-200 motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-[0.40]",
                 surface === "dark"
                   ? "text-white/[0.75] hover:bg-white/[0.06] hover:text-white"
                   : "text-slate-500 hover:bg-rose-50 hover:text-rose-600",
@@ -318,6 +330,6 @@ export function RedcomDatePicker({
         </div>
     </div>
   );
-  if (inline) return <div className="space-y-2">{trigger}{open && <div className={cn("rounded-xl border p-2",surface === "dark" ? "border-white/10 bg-[#1c1c1e]" : "border-slate-200 bg-white")}>{panel}</div>}</div>;
+  if (inline) return <div>{trigger}<AnimatePresence initial={false}>{open && <motion.div key="inline-calendar" initial={{height:0,opacity:0}} animate={{height:"auto",opacity:1}} exit={{height:0,opacity:0}} transition={transition} className="overflow-hidden"><div className={cn("mt-2 rounded-xl border p-2",surface === "dark" ? "border-white/10 bg-[#1c1c1e]" : "border-slate-200 bg-white")}>{panel}</div></motion.div>}</AnimatePresence></div>;
   return <Popover open={open} onOpenChange={openPicker}><PopoverTrigger asChild>{trigger}</PopoverTrigger><PopoverContent align="start" sideOffset={8} className={cn("z-[240] w-[320px] max-w-[calc(100vw-1.5rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-2xl border p-2 duration-200 motion-reduce:animate-none",surface === "dark" ? "border-white/10 bg-[#1c1c1e]" : "border-slate-200 bg-white")}>{panel}</PopoverContent></Popover>;
 }
