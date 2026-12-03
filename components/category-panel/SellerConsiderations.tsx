@@ -5,7 +5,7 @@ import { Loader2, Pencil, Plus, Save, Search, Trash2, UserRound, X } from 'lucid
 import { supabase } from '@/lib/supabaseClient';
 import { type CategoryScaleMetric, type CategoryScaleGate } from '@/lib/categoryScale';
 import {
-  fetchSellerConsiderations, saveSellerConsideration, deleteSellerConsideration,
+  fetchSellerConsiderations, saveSellerConsiderationGroup, deleteSellerConsideration,
   type SellerConsideration, type ConsiderationRule, type MetricRules, type GateRules,
 } from '@/lib/categorySellerConsiderations';
 import { errorMessage, notify } from '@/lib/notifications';
@@ -56,7 +56,11 @@ export default function SellerConsiderations({
   const [entries,setEntries]=useState<SellerConsideration[]>([]);
   const [loading,setLoading]=useState(true);
   const [query,setQuery]=useState('');
-  const [selected,setSelected]=useState<string>('');
+  const [selected,setSelected]=useState<string[]>([]);
+  const [original,setOriginal]=useState<string[]>([]);
+  const [groupId,setGroupId]=useState<string|null>(null);
+  const [discardOpen,setDiscardOpen]=useState(false);
+  const [confirmSave,setConfirmSave]=useState(false);
   const [editing,setEditing]=useState(false);
   useEffect(()=>{onDirtyChange?.(editing);return()=>onDirtyChange?.(false);},[editing,onDirtyChange]);
   const [reason,setReason]=useState('');
@@ -67,7 +71,7 @@ export default function SellerConsiderations({
   const [deleting,setDeleting]=useState(false);
   // Un único editor permanece montado mientras cambia la escala; sólo cambia su contexto.
   useEffect(()=>{
-    setSelected('');setEditing(false);setQuery('');setReason('');
+    setSelected([]);setOriginal([]);setGroupId(null);setEditing(false);setQuery('');setReason('');
     setMetricRules({});setGateRules({});setPendingRemoval(null);
   },[branchScope]);
 
@@ -92,20 +96,22 @@ export default function SellerConsiderations({
   const scopedSellers=useMemo(()=>sellers.filter(s=>branchScope==='corrientes_refrigerados'?s.branch_key==='corrientes_refrigerados':s.branch_key!=='corrientes_refrigerados'),[sellers,branchScope]);
   const scopedEntries=useMemo(()=>entries.filter(e=>branchScope==='corrientes_refrigerados'?e.branch_key==='corrientes_refrigerados':e.branch_key!=='corrientes_refrigerados'),[entries,branchScope]);
   const byKey=useMemo(()=>new Map(scopedSellers.map(s=>[s.branch_key+':'+s.seller_id,s])),[scopedSellers]);
-  const selectedSeller=byKey.get(selected);
-  const current=entries.find(e=>e.branch_key+':'+e.seller_id===selected);
-  const listed=useMemo(()=>scopedSellers.filter(s=>
-    (s.branch_key+' '+s.branch_label+' '+s.seller_id+' '+s.seller_name).toLowerCase().includes(query.toLowerCase())
-  ),[scopedSellers,query]);
+  const entryKey=(e:SellerConsideration)=>e.branch_key+':'+e.seller_id;
+  const selectedSellers=selected.map(k=>byKey.get(k)).filter((v):v is Seller=>Boolean(v));
+  const grouped=useMemo(()=>{const groups=new Map<string,SellerConsideration[]>();for(const e of scopedEntries){const k=e.group_id??entryKey(e);groups.set(k,[...(groups.get(k)??[]),e]);}return [...groups.values()];},[scopedEntries]);
+  const occupied=new Set(scopedEntries.filter(e=>!original.includes(entryKey(e))).map(entryKey));
 
   function openSeller(key:string) {
     const entry=entries.find(e=>e.branch_key+':'+e.seller_id===key);
-    setSelected(key);
+    const members=entry?.group_id?scopedEntries.filter(e=>e.group_id===entry.group_id):entry?[entry]:[];
+    const keys=members.map(entryKey);
+    setSelected(keys.length?keys:[key]);setOriginal(keys);setGroupId(entry?.group_id??null);
     setReason(entry?.reason??'');
     setMetricRules(structuredClone(entry?.metric_rules??{}));
     setGateRules(structuredClone(entry?.gate_rules??{}));
     setEditing(true);
   }
+  function startNew(){setSelected([]);setOriginal([]);setGroupId(null);setReason('');setMetricRules({});setGateRules({});setQuery('');setEditing(true);}
   function updateMetric(id:number,key:Cell,rule?:ConsiderationRule) {
     setMetricRules(old=>{
       const next={...old};
@@ -119,15 +125,16 @@ export default function SellerConsiderations({
     setGateRules(old=>{const next={...old};if(rule)next[String(id)]=rule;else delete next[String(id)];return next;});
   }
   async function save() {
-    if(!selectedSeller) return;
+    if(saving||!selected.length||selectedSellers.length!==selected.length)return;
     const hasException=Object.keys(metricRules).length>0||Object.keys(gateRules).length>0;
     if(!hasException){notify.error('Elegí al menos un requisito personalizado o exento.');return;}
     try {
       setSaving(true);
-      await saveSellerConsideration({branchKey:selectedSeller.branch_key,sellerId:selectedSeller.seller_id,reason,metricRules,gateRules});
+      const member=(key:string)=>{const i=key.lastIndexOf(':');return {branchKey:key.slice(0,i),sellerId:Number(key.slice(i+1))};};
+      await saveSellerConsiderationGroup({members:selected.map(member),original:original.map(member),groupId,reason,metricRules,gateRules});
       setEntries(await fetchSellerConsiderations());
-      setEditing(false);
-      notify.success('Consideraciones del vendedor guardadas.');
+      setEditing(false);setConfirmSave(false);
+      notify.success('Consideraciones guardadas para '+selected.length+' vendedor(es).');
     } catch(e){notify.error(errorMessage(e,'No se pudieron guardar las consideraciones.'));}
     finally{setSaving(false);}
   }
@@ -136,7 +143,7 @@ export default function SellerConsiderations({
       setDeleting(true);
       await deleteSellerConsideration(entry.branch_key,entry.seller_id);
       setEntries(old=>old.filter(x=>x!==entry && !(x.branch_key===entry.branch_key && x.seller_id===entry.seller_id)));
-      if(selected===entry.branch_key+':'+entry.seller_id){setSelected('');setEditing(false);}
+      if(selected.includes(entryKey(entry))){setSelected([]);setOriginal([]);setGroupId(null);setEditing(false);}
       notify.success('Consideraciones eliminadas.');
       setPendingRemoval(null);
     }catch(e){notify.error(errorMessage(e,'No se pudieron quitar las consideraciones.'));}
@@ -151,7 +158,7 @@ export default function SellerConsiderations({
           <h3 className="mt-1 text-xl font-semibold tracking-tight text-slate-950">Consideraciones por vendedor</h3>
           
         </div>
-        <button type="button" onClick={()=>setEditing(v=>!v)}
+        <button type="button" disabled={saving} onClick={()=>editing?setDiscardOpen(true):startNew()}
           className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 text-xs font-semibold text-white hover:bg-slate-800">
           {editing?<X className="h-4 w-4"/>:<Plus className="h-4 w-4"/>}
           {editing?'Cerrar editor':'Agregar consideración'}
@@ -167,21 +174,19 @@ export default function SellerConsiderations({
                   className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs outline-none focus:border-blue-300"/>
               </div>
               <RedcomSearchableSelect
-                aria-label="Seleccionar vendedor"
-                value={selected}
-                onValueChange={openSeller}
-                options={listed.map(s=>({value:s.branch_key+':'+s.seller_id,label:s.branch_label+' · ID '+s.seller_id+' · '+s.seller_name})).concat(
-                  selectedSeller&&!listed.some(s=>s.branch_key+':'+s.seller_id===selected)
-                    ? [{value:selected,label:selectedSeller.branch_label+' · ID '+selectedSeller.seller_id+' · '+selectedSeller.seller_name}]
-                    : []
-                )}
-                placeholder="Seleccionar un vendedor de los KPIs guardados"
+                aria-label="Seleccionar vendedores"
+                multipleValues={selected}
+                onValueChange={()=>{}}
+                onMultipleValuesChange={setSelected}
+                disabled={saving}
+                options={scopedSellers.map(s=>{const key=s.branch_key+':'+s.seller_id;return {value:key,label:s.branch_label+' · ID '+s.seller_id+' · '+s.seller_name+(occupied.has(key)?' · Otra consideración':''),disabled:occupied.has(key)};}).filter(s=>!query||s.label.toLowerCase().includes(query.toLowerCase())||selected.includes(s.value))}
+                placeholder="Seleccionar uno o más vendedores"
                 searchPlaceholder="Buscar vendedor..."
                 className="h-11 w-full rounded-xl"
               />
               {!scopedSellers.length && <p className="mt-3 text-xs text-amber-700">Primero importá y guardá los KPIs para poder seleccionar vendedores.</p>}
-              {selectedSeller && <>
-                <div className="mt-4 flex items-center gap-2 text-sm font-semibold text-slate-900"><UserRound className="h-4 w-4 text-blue-600"/>ID {selectedSeller.seller_id} · {selectedSeller.seller_name} <span className="text-xs font-normal text-slate-400">({selectedSeller.branch_label})</span></div>
+              {selected.length>0 && <>
+                <div className="mt-4 flex flex-wrap gap-2">{selected.map(key=><span key={key} className="inline-flex items-center gap-2 rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs text-slate-700"><UserRound className="h-3.5 w-3.5"/>{byKey.get(key)?.seller_name??key}<button type="button" disabled={saving} aria-label={'Quitar '+(byKey.get(key)?.seller_name??key)} onClick={()=>setSelected(old=>old.filter(k=>k!==key))}><X className="h-3.5 w-3.5"/></button></span>)}</div>
                 <label className="mt-4 block text-[10px] font-semibold uppercase tracking-wider text-slate-500">Motivo / observación</label>
                 <textarea value={reason} onChange={e=>setReason(e.target.value)} rows={2} placeholder="Ej.: cartera reducida, reemplazo temporal, situación excepcional..."
                   className="mt-1 w-full rounded-xl border border-slate-200 p-3 text-xs text-slate-800 outline-none focus:border-blue-400"/>
@@ -208,8 +213,8 @@ export default function SellerConsiderations({
                   </div>)}
                 </div>
                 <div className="mt-5 flex justify-end gap-2">
-                  <button onClick={()=>setEditing(false)} className="h-10 rounded-xl px-4 text-xs text-slate-500">Cancelar</button>
-                  <button onClick={()=>void save()} disabled={saving}
+                  <button disabled={saving} onClick={()=>setDiscardOpen(true)} className="h-10 rounded-xl px-4 text-xs text-slate-500">Cancelar</button>
+                  <button onClick={()=>original.some(k=>!selected.includes(k))?setConfirmSave(true):void save()} disabled={saving||selectedSellers.length!==selected.length}
                     className="inline-flex h-10 items-center gap-2 rounded-xl bg-blue-600 px-5 text-xs font-semibold text-white disabled:opacity-60">
                     {saving?<Loader2 className="h-4 w-4 animate-spin"/>:<Save className="h-4 w-4"/>}Guardar consideraciones
                   </button>
@@ -220,17 +225,18 @@ export default function SellerConsiderations({
           <div className="mt-6 border-t border-slate-100 pt-4">
             {!scopedEntries.length?<p className="py-5 text-center text-xs text-slate-400">Todavía no se configuraron excepciones individuales.</p>:
             <div className="grid gap-2 md:grid-cols-2">
-              {scopedEntries.map(entry=>{
+              {grouped.map(group=>{const entry=group[0];
                 const k=entry.branch_key+':'+entry.seller_id;
                 const seller=byKey.get(k);
                 return <div key={k} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                  <div className="min-w-0"><div className="truncate text-xs font-semibold text-slate-900">{seller?.seller_name??entry.seller_name_snapshot}</div>
+                  <div className="min-w-0"><div className="truncate text-xs font-semibold text-slate-900">{group.length>1?group.length+' vendedores':seller?.seller_name??entry.seller_name_snapshot}</div>
                     <div className="mt-1 text-[10px] text-slate-500">{seller?.branch_label??entry.branch_key} · ID {entry.seller_id} · {Object.keys(entry.metric_rules).length} KPI(s) · {Object.keys(entry.gate_rules).length} puerta(s)</div>
+                    {group.length>1&&<div className="mt-1 text-xs text-slate-600">{group.map(e=>byKey.get(entryKey(e))?.seller_name??e.seller_name_snapshot).join(' · ')}</div>}
                     {entry.reason&&<div className="mt-1 truncate text-[10px] text-slate-400">{entry.reason}</div>}
                   </div>
                   <div className="flex gap-1">
-                    <button title="Editar" aria-label="Editar consideración" disabled={!seller} onClick={()=>openSeller(k)} className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-white disabled:opacity-30"><Pencil className="h-3.5 w-3.5"/></button>
-                    <button title="Eliminar" aria-label="Eliminar consideración" onClick={()=>setPendingRemoval(entry)} className="grid h-8 w-8 place-items-center rounded-lg text-rose-500 hover:bg-rose-50"><Trash2 className="h-3.5 w-3.5"/></button>
+                    <button title="Editar" aria-label="Editar consideración" disabled={!seller||editing} onClick={()=>openSeller(k)} className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-white disabled:opacity-30"><Pencil className="h-3.5 w-3.5"/></button>
+                    <button aria-label="Eliminar consideración" disabled={editing||group.length>1} title={group.length>1?'Editá el grupo para quitar vendedores':'Eliminar'} onClick={()=>setPendingRemoval(entry)} className="grid h-8 w-8 place-items-center rounded-lg text-rose-500 hover:bg-rose-50"><Trash2 className="h-3.5 w-3.5"/></button>
                   </div>
                 </div>;
               })}
@@ -238,6 +244,8 @@ export default function SellerConsiderations({
           </div>
         </>
       )}
+      <AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Cambios sin guardar</AlertDialogTitle><AlertDialogDescription>Se descartarán los cambios del editor.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Seguir editando</AlertDialogCancel><AlertDialogAction onClick={()=>setEditing(false)}>Salir sin guardar</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+      <AlertDialog open={confirmSave} onOpenChange={open=>{if(!saving)setConfirmSave(open);}}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>¿Actualizar vendedores del grupo?</AlertDialogTitle><AlertDialogDescription>Los vendedores quitados volverán a regirse por la escala general.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={saving}>Cancelar</AlertDialogCancel><AlertDialogAction disabled={saving} onClick={event=>{event.preventDefault();void save();}}>Guardar cambios</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
       <AlertDialog open={pendingRemoval!==null} onOpenChange={open=>{if(!open&&!deleting)setPendingRemoval(null);}}>
         <AlertDialogContent className="w-[calc(100%-32px)] max-w-[430px] gap-0 overflow-hidden rounded-[24px] border border-slate-200 bg-white p-0 shadow-[0_25px_70px_rgba(15,23,42,.18)]">
           <AlertDialogHeader className="space-y-2 p-6 text-left">
