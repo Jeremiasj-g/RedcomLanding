@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {Calendar} from '@/components/ui/calendar';
 import {es} from 'date-fns/locale';
 import {supabase} from '@/lib/supabaseClient';
@@ -7,12 +7,14 @@ import {notify,errorMessage} from '@/lib/notifications';
 const fmt=(d:Date)=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 export function useWorkCalendar(month:string){
  const [excluded,setExcluded]=useState<string[]>([]);
+ const cache=useRef(new Map<string,string[]>());
+ const monthRef=useRef(month);monthRef.current=month;
  const [loading,setLoading]=useState(true);
  const [todayTick,setTodayTick]=useState(0);
  useEffect(()=>{const id=setInterval(()=>setTodayTick(x=>x+1),60000);return()=>clearInterval(id)},[]);
- useEffect(()=>{let live=true;setLoading(true);
+ useEffect(()=>{if(!month){setExcluded([]);setLoading(false);return;}const cached=cache.current.get(month);if(cached){setExcluded(cached);setLoading(false);return;}let live=true;setLoading(true);setExcluded([]);
   void supabase.from('category_nonworking_days').select('day').gte('day',month+'-01').lt('day',fmt(new Date(Number(month.slice(0,4)),Number(month.slice(5,7)),1))).then(({data,error})=>{
-   if(!live)return;if(error)notify.error(errorMessage(error,'Error al cargar días no laborables.'));else setExcluded((data??[]).map(x=>x.day));setLoading(false);
+   if(!live)return;if(error)notify.error(errorMessage(error,'Error al cargar días no laborables.'));else {const days=(data??[]).map(x=>x.day);cache.current.set(month,days);setExcluded(days);}setLoading(false);
   });return()=>{live=false};
  },[month]);
  const counts=useMemo(()=>{
@@ -27,7 +29,7 @@ export function useWorkCalendar(month:string){
   const key=fmt(day),exists=excluded.includes(key);
   const {error}=exists?await supabase.from('category_nonworking_days').delete().eq('day',key):await supabase.from('category_nonworking_days').upsert({day:key});
   if(error)notify.error(errorMessage(error,'No se pudo actualizar el calendario.'));
-  else setExcluded(v=>exists?v.filter(x=>x!==key):[...v,key]);
+  else {const days=cache.current.get(month)??excluded;const next=exists?days.filter(x=>x!==key):[...new Set([...days,key])];cache.current.set(month,next);if(monthRef.current===month)setExcluded(next);}
  };
  return {counts,excluded,loading,toggle};
 }

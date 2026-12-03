@@ -227,7 +227,7 @@ function parseReport(matrix:(string|number|boolean|null)[][],personnel:Person[])
  return {rows:[...result.values()].sort((a,b)=>b.visit_date.localeCompare(a.visit_date)||a.seller_name.localeCompare(b.seller_name,'es')),
   issues:[...issues.values()].sort((a,b)=>a.name.localeCompare(b.name,'es'))};
 }
-export default function CategorySigoHistory({branchScope,month:externalMonth,onMonthChange}:{branchScope?:{branch:string;force:string;editorRole:string;editorName:string};month?:string;onMonthChange?:(month:string)=>void}={}){
+export default function CategorySigoHistory({branchScope,month:externalMonth,onMonthChange,onDataChanged}:{branchScope?:{branch:string;force:string;editorRole:string;editorName:string};month?:string;onMonthChange?:(month:string)=>void;onDataChanged?:()=>void}={}){
  const [history,setHistory]=useState<Daily[]>([]);
  const historyCache=useRef(new Map<string,Daily[]>());
  const activeTeamId=useRef('masivos');
@@ -484,7 +484,7 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
     return;
    }
    const {error}=await supabase.rpc('replace_category_sigo_days',{p_rows:preview,p_confirm_replace:confirmed});
-   if(error)throw error;
+   if(error)throw error;onDataChanged?.();
    // Verificar de forma indexada únicamente las fechas y equipos de la importación.
    const expectedByScope=new Map<string,number>();
    for(const row of preview){
@@ -558,7 +558,7 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
     }
    }
   }else setHistory(prev=>prev.map(item=>correctionKey(item)===key?next:item));
-  historyCache.current.delete(currentScopeKey);
+  historyCache.current.delete(currentScopeKey);onDataChanged?.();
   setSavingCorrection(null);
  };
  const dataset=preview??history;

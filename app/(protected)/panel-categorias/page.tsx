@@ -25,7 +25,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import DualSpinner from '@/components/ui/DualSpinner';
@@ -124,6 +124,9 @@ export default function CategoryPanelPage() {
   const [availableMonths,setAvailableMonths]=useState<CategoryPanelMonthInfo[]>([]);
   const [selectedMonth,setSelectedMonth]=useState('');
   const [monthlyRows,setMonthlyRows]=useState<CategoryPanelRow[]>([]);
+  const rowsCache=useRef(new Map<string,CategoryPanelRow[]>());
+  const projectionsCache=useRef(new Map<string,KpiProjection[]>());
+  const monthRef=useRef(selectedMonth);monthRef.current=selectedMonth;
   const [loadingMonthly,setLoadingMonthly]=useState(false);
   const [legacyMonth,setLegacyMonth]=useState('2026-10');
   const [registeringLegacy,setRegisteringLegacy]=useState(false);
@@ -139,15 +142,16 @@ export default function CategoryPanelPage() {
     }).catch(error=>notify.error(errorMessage(error,'No se pudo cargar el historial mensual.')));
   },[meLoading,me?.role]);
   useEffect(()=>{
-    if(!selectedMonth||!availableMonths.some(m=>m.month===selectedMonth)){setMonthlyRows([]);return;}
-    let active=true;setLoadingMonthly(true);
-    void fetchCategoryPanelMonth(selectedMonth).then(rows=>{if(active)setMonthlyRows(rows);}).catch(error=>{if(active)notify.error(errorMessage(error,'No se pudieron cargar los KPIs mensuales.'));}).finally(()=>{if(active)setLoadingMonthly(false);});
+    if(!selectedMonth||!availableMonths.some(m=>m.month===selectedMonth)){setMonthlyRows([]);setLoadingMonthly(false);return;}
+    const cached=rowsCache.current.get(selectedMonth);if(cached){setMonthlyRows(cached);setLoadingMonthly(false);return;}
+    let active=true;setLoadingMonthly(true);setMonthlyRows([]);
+    void fetchCategoryPanelMonth(selectedMonth).then(rows=>{if(active){rowsCache.current.set(selectedMonth,rows);setMonthlyRows(rows);}}).catch(error=>{if(active)notify.error(errorMessage(error,'No se pudieron cargar los KPIs mensuales.'));}).finally(()=>{if(active)setLoadingMonthly(false);});
     return()=>{active=false;};
   },[selectedMonth,availableMonths]);
   const registerLegacyMonth=async()=>{
     if(!legacyMonth||registeringLegacy)return;
     setRegisteringLegacy(true);
-    try{await assignCurrentCategoryPanelMonth(legacyMonth);await refreshMonths();setSelectedMonth(legacyMonth);setConfirmLegacyMonth(false);notify.success('Lote asociado a '+legacyMonth+'.');}
+    try{await assignCurrentCategoryPanelMonth(legacyMonth);rowsCache.current.delete(legacyMonth);await refreshMonths();setSelectedMonth(legacyMonth);setConfirmLegacyMonth(false);notify.success('Lote asociado a '+legacyMonth+'.');}
     catch(error){notify.error(errorMessage(error,'No se pudo asociar el mes al lote.'));}
     finally{setRegisteringLegacy(false);}
   };
@@ -162,9 +166,9 @@ export default function CategoryPanelPage() {
     if(!month){setKpiProjections([]);return;}
     const {data,error}=await supabase.from('category_kpi_projections_monthly').select('branch_key,seller_id,projected_category,pop_percentage,exhibition_percentage,coverage_percentage,volume_percentage').eq('month',month);
     if(error)throw error;
-    setKpiProjections((data??[]) as KpiProjection[]);
+    const values=(data??[]) as KpiProjection[];projectionsCache.current.set(month,values);if(monthRef.current===month)setKpiProjections(values);
   };
-  useEffect(()=>{if(!meLoading&&me?.role==='admin')void reloadKpi().catch(error=>notify.error(errorMessage(error,'No se pudieron cargar las proyecciones del mes.')));},[meLoading,me?.role,selectedMonth]);
+  useEffect(()=>{if(meLoading||me?.role!=='admin')return;const cached=projectionsCache.current.get(selectedMonth);if(cached){setKpiProjections(cached);return;}setKpiProjections([]);void reloadKpi().catch(error=>notify.error(errorMessage(error,'No se pudieron cargar las proyecciones del mes.')));},[meLoading,me?.role,selectedMonth]);
   const importKpi=async(file:File)=>{
     if(preview){notify.error('Guardá o descartá la importación Pivot/TMP pendiente antes de cargar proyecciones.');return;}
     if(!monthlyRows.length){notify.error('Guardá primero los KPIs unificados correspondientes al mes que querés importar.');return;}
@@ -192,7 +196,7 @@ export default function CategoryPanelPage() {
     try{
       const {error}=await supabase.from('category_kpi_projections_monthly').upsert(kpiDraft.map(entry=>({...entry,month:selectedMonth})),{onConflict:'month,branch_key,seller_id'});
       if(error)throw error;
-      await reloadKpi();
+      projectionsCache.current.delete(selectedMonth);await reloadKpi();
       notify.success('Proyecciones guardadas para '+kpiDraft.length+' vendedores.');
       setKpiDraft(null);
     }catch(error){notify.error(errorMessage(error,'No se pudieron guardar las proyecciones.'));}
@@ -213,15 +217,30 @@ export default function CategoryPanelPage() {
   const [search, setSearch] = useState('');
   const [branchFilter, setBranchFilter] = useState('all');
   const [activeTab, setActiveTab] = useState<'kpis' | 'sigo' | 'scales' | 'personnel' | 'categories' | 'colors' | 'considerations'>('kpis');
-  const [sigoVisited,setSigoVisited]=useState(false);
-  useEffect(()=>{if(activeTab==='sigo')setSigoVisited(true);},[activeTab]);
+  const [visited,setVisited]=useState<Set<typeof activeTab>>(()=>new Set(['kpis']));
+  const [resetKeys,setResetKeys]=useState<Partial<Record<typeof activeTab,number>>>({});
+  const scrollByTab=useRef<Partial<Record<typeof activeTab,number>>>({});
+  const restoreScroll=useRef(false);
+  const visitTab=(tab:typeof activeTab)=>{scrollByTab.current[activeTab]=window.scrollY;restoreScroll.current=true;setVisited(old=>old.has(tab)?old:new Set([...old,tab]));setActiveTab(tab);};
+  useEffect(()=>{if(!restoreScroll.current)return;restoreScroll.current=false;const frame=requestAnimationFrame(()=>window.scrollTo({top:scrollByTab.current[activeTab]??0,behavior:'auto'}));return()=>cancelAnimationFrame(frame);},[activeTab]);
+  const [sellerRevision,setSellerRevision]=useState(0);
+  const [scaleRevision,setScaleRevision]=useState(0);
+  const [customRevision,setCustomRevision]=useState(0);
+  const [monthlyRevision,setMonthlyRevision]=useState({month:'',version:0});
+  const [sigoRevision,setSigoRevision]=useState(0);
+  const onScaleSaved=useCallback(()=>setScaleRevision(v=>v+1),[]);
+  const onCustomSaved=useCallback(()=>setCustomRevision(v=>v+1),[]);
+  const onMonthlySaved=useCallback((month:string)=>setMonthlyRevision(v=>({month,version:v.version+1})),[]);
+  const onSigoSaved=useCallback(()=>setSigoRevision(v=>v+1),[]);
   const [pendingLeave,setPendingLeave]=useState<{kind:'tab';value:typeof activeTab}|{kind:'month';value:string}|null>(null);
-  const [monthlyDirty,setMonthlyDirty]=useState(false);
+  const [dirtyTabs,setDirtyTabs]=useState<Partial<Record<typeof activeTab,boolean>>>({});
+  const dirtyCallbacks=useMemo(()=>Object.fromEntries((['scales','considerations','colors'] as const).map(tab=>[tab,(dirty:boolean)=>setDirtyTabs(old=>old[tab]===dirty?old:{...old,[tab]:dirty})])) as Record<'scales'|'considerations'|'colors',(dirty:boolean)=>void>,[]);
+  const monthlyDirty=Boolean(dirtyTabs[activeTab]);
   const unsavedImport=Boolean(kpiDraft||preview||pivotFile||tmpFile||monthlyDirty);
   const requestTab=(tab:typeof activeTab)=>{
     if(tab===activeTab)return;
     if(unsavedImport){setPendingLeave({kind:'tab',value:tab});return;}
-    setActiveTab(tab);
+    visitTab(tab);
   };
   const requestMonth=(month:string)=>{
     if(month===selectedMonth)return;
@@ -230,9 +249,9 @@ export default function CategoryPanelPage() {
   };
   const discardImportAndContinue=()=>{
     if(!pendingLeave)return;
-    setKpiDraft(null);setPreview(null);setPivotFile(null);setTmpFile(null);setMonthlyDirty(false);
+    setKpiDraft(null);setPreview(null);setPivotFile(null);setTmpFile(null);if(monthlyDirty){setResetKeys(old=>({...old,[activeTab]:(old[activeTab]??0)+1}));setDirtyTabs(old=>({...old,[activeTab]:false}));}
     setConfirmSaveOpen(false);setInputVersion(version=>version+1);
-    if(pendingLeave.kind==='tab')setActiveTab(pendingLeave.value);
+    if(pendingLeave.kind==='tab')visitTab(pendingLeave.value);
     else setSelectedMonth(pendingLeave.value);
     setPendingLeave(null);
   };
@@ -419,7 +438,7 @@ export default function CategoryPanelPage() {
         if(error)throw error;
       }
       const result=await fetchCategoryPanelMonth(selectedMonth);
-      setMonthlyRows(result);
+      rowsCache.current.set(selectedMonth,result);if(monthRef.current===selectedMonth)setMonthlyRows(result);
       setEditedKeys(previous=>new Set(previous).add(key));
       notify.success('Cambios guardados para '+selectedMonth+'.');
       return true;
@@ -437,7 +456,7 @@ export default function CategoryPanelPage() {
       setSaving(true);
       const result = await replaceCategoryPanelCurrent(preview.rows,preview.period);
 
-      setSavedRows(preview.rows);
+      setSellerRevision(v=>v+1);setSavedRows(preview.rows);rowsCache.current.set(preview.period,preview.rows);if(selectedMonth===preview.period)setMonthlyRows(preview.rows);
       await refreshMonths();
       setSelectedMonth(preview.period);
       setSavedState({
@@ -566,11 +585,13 @@ export default function CategoryPanelPage() {
               <button type="button" disabled={registeringLegacy} onClick={()=>setConfirmLegacyMonth(true)} className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50">Asignar mes al lote anterior</button>
             </div>}
           </div>}
-          {(sigoVisited||activeTab==='sigo')&&<div hidden={activeTab!=='sigo'} aria-hidden={activeTab!=='sigo'}>
-            <CategorySigoHistory />
+          {visited.has('sigo')&&<div hidden={activeTab!=='sigo'} aria-hidden={activeTab!=='sigo'}>
+            <CategorySigoHistory onDataChanged={onSigoSaved}/>
           </div>}
-          {activeTab==='colors'?<CategoryColorsTab onDirtyChange={setMonthlyDirty}/>:activeTab === 'personnel' ? <CommercialPersonnel /> : activeTab === 'categories' ? <CategoryUnifiedOverview rows={monthlyRows} projections={kpiProjections} month={selectedMonth} onMonthChange={setSelectedMonth} availableMonths={availableMonths.map(m=>m.month)} loadingMonth={loadingMonthly} /> : activeTab === 'kpis' ? (
-            <>
+          {visited.has('colors')&&<div hidden={activeTab!=='colors'}><CategoryColorsTab key={resetKeys.colors??0} onDirtyChange={dirtyCallbacks.colors}/></div>}
+          {visited.has('personnel')&&<div hidden={activeTab!=='personnel'}><CommercialPersonnel/></div>}
+          {visited.has('categories')&&<div hidden={activeTab!=='categories'}><CategoryUnifiedOverview rows={monthlyRows} projections={kpiProjections} month={selectedMonth} onMonthChange={setSelectedMonth} availableMonths={availableMonths.map(m=>m.month)} loadingMonth={loadingMonthly} scaleRevision={scaleRevision} customRevision={customRevision} monthlyRevision={monthlyRevision} sigoRevision={sigoRevision}/></div>}
+          <div hidden={activeTab!=='kpis'}>
           <section className="mt-6 grid gap-4 lg:grid-cols-3">
             <UploadCard
               key={`pivot-${inputVersion}`}
@@ -680,29 +701,19 @@ export default function CategoryPanelPage() {
             <SingleSellerPivotUpdate
             savedRows={monthlyRows}
             month={selectedMonth}
-            onUpdated={(updated) =>
-              setMonthlyRows((current) =>
-                current.map((row) =>
-                  row.branchKey === updated.branchKey && row.sellerId === updated.sellerId
-                    ? updated
-                    : row,
-                ),
-              )
-            }
+            onUpdated={(updated) => {
+              const next=(rowsCache.current.get(selectedMonth)??monthlyRows).map(row=>row.branchKey===updated.branchKey&&row.sellerId===updated.sellerId?updated:row);
+              rowsCache.current.set(selectedMonth,next);if(monthRef.current===selectedMonth)setMonthlyRows(next);
+            }}
           />
 
             <SingleSellerTmpUpdate
             savedRows={monthlyRows}
             month={selectedMonth}
-            onUpdated={(updated) =>
-              setMonthlyRows((current) =>
-                current.map((row) =>
-                  row.branchKey === updated.branchKey && row.sellerId === updated.sellerId
-                    ? updated
-                    : row,
-                ),
-              )
-            }
+            onUpdated={(updated) => {
+              const next=(rowsCache.current.get(selectedMonth)??monthlyRows).map(row=>row.branchKey===updated.branchKey&&row.sellerId===updated.sellerId?updated:row);
+              rowsCache.current.set(selectedMonth,next);if(monthRef.current===selectedMonth)setMonthlyRows(next);
+            }}
           />
 
             </motion.div>}</AnimatePresence>
@@ -831,10 +842,9 @@ export default function CategoryPanelPage() {
               </div>
             ) : null}
           </section>
-            </>
-          ) : activeTab === 'sigo' ? null : (
-            activeTab==='considerations'?<CategoryConsiderationsTab month={selectedMonth} onDirtyChange={setMonthlyDirty}/>:<CategoryScaleTab onDirtyChange={setMonthlyDirty}/>
-          )}
+          </div>
+          {visited.has('considerations')&&<div hidden={activeTab!=='considerations'}><CategoryConsiderationsTab key={resetKeys.considerations??0} month={selectedMonth} onDirtyChange={dirtyCallbacks.considerations} scaleRevision={scaleRevision} sellerRevision={sellerRevision} onCustomSaved={onCustomSaved} onMonthlySaved={onMonthlySaved}/></div>}
+          {visited.has('scales')&&<div hidden={activeTab!=='scales'}><CategoryScaleTab key={resetKeys.scales??0} onDirtyChange={dirtyCallbacks.scales} onSaved={onScaleSaved}/></div>}
         </div>
       </main>
 
@@ -1408,21 +1418,26 @@ function PanelTab({
   );
 }
 
-function CategoryConsiderationsTab({month,onDirtyChange}:{month:string;onDirtyChange:(dirty:boolean)=>void}) {
+function CategoryConsiderationsTab({month,onDirtyChange,scaleRevision,sellerRevision,onCustomSaved,onMonthlySaved}:{month:string;onDirtyChange:(dirty:boolean)=>void;scaleRevision:number;sellerRevision:number;onCustomSaved:()=>void;onMonthlySaved:(month:string)=>void}) {
  const [kind,setKind]=useState<'permanent'|'monthly'>('permanent');
  const [scaleKey,setScaleKey]=useState<CategoryScaleKey>('general');
  const [configs,setConfigs]=useState<Record<CategoryScaleKey,{metrics:CategoryScaleMetric[];gates:CategoryScaleGate[]}>|null>(null);
  const [error,setError]=useState('');
  const [attempt,setAttempt]=useState(0);
- const [dirty,setDirty]=useState(false);
+ const [dirtyByKind,setDirtyByKind]=useState({permanent:false,monthly:false});
+ const dirty=dirtyByKind[kind];
+ const setPermanentDirty=useCallback((v:boolean)=>setDirtyByKind(old=>old.permanent===v?old:{...old,permanent:v}),[]);
+ const setMonthlyDirty=useCallback((v:boolean)=>setDirtyByKind(old=>old.monthly===v?old:{...old,monthly:v}),[]);
+ const [visitedKinds,setVisitedKinds]=useState<Set<'permanent'|'monthly'>>(()=>new Set(['permanent']));
+ const [kindKeys,setKindKeys]=useState({permanent:0,monthly:0});
  const [pending,setPending]=useState<{kind:'permanent'|'monthly';scale:CategoryScaleKey}|null>(null);
  useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
  useEffect(()=>{
-  let live=true;setError('');setConfigs(null);
+  let live=true;setError('');
   void Promise.all([fetchCategoryScaleConfig('general'),fetchCategoryScaleConfig('refrigerados')]).then(([general,refrigerados])=>{if(live)setConfigs({general,refrigerados});}).catch(e=>{if(live)setError(errorMessage(e,'No se pudieron cargar las escalas.'));});
   return()=>{live=false;};
- },[attempt]);
- function apply(next:{kind:'permanent'|'monthly';scale:CategoryScaleKey}){setKind(next.kind);setScaleKey(next.scale);setDirty(false);}
+ },[attempt,scaleRevision]);
+ function apply(next:{kind:'permanent'|'monthly';scale:CategoryScaleKey}){if(dirty){setKindKeys(old=>({...old,[kind]:old[kind]+1}));setDirtyByKind(old=>({...old,[kind]:false}));}setVisitedKinds(old=>old.has(next.kind)?old:new Set([...old,next.kind]));setKind(next.kind);setScaleKey(next.scale);}
  function request(next:{kind:'permanent'|'monthly';scale:CategoryScaleKey}){if(next.kind===kind&&next.scale===scaleKey)return;if(dirty)setPending(next);else apply(next);}
  const config=configs?.[scaleKey];
  return <div className="mt-6 space-y-4">
@@ -1430,15 +1445,19 @@ function CategoryConsiderationsTab({month,onDirtyChange}:{month:string;onDirtyCh
    {([{key:'permanent',label:'Cuadros personalizados'},{key:'monthly',label:'Consideraciones mensuales'}] as const).map(item=><button key={item.key} type="button" role="tab" aria-selected={kind===item.key} onClick={()=>request({kind:item.key,scale:scaleKey})} className={'rounded-xl px-4 py-2.5 text-sm font-medium transition-colors duration-200 motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-600 '+(kind===item.key?'bg-slate-900 text-white':'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50')}>{item.label}</button>)}
   </div>
   {kind==='permanent'&&<div className="max-w-xs"><RedcomSelect aria-label="Escala de las consideraciones permanentes" value={scaleKey} onValueChange={value=>request({kind,scale:value as CategoryScaleKey})} accent="neutral" options={[{value:'general',label:'Escala general'},{value:'refrigerados',label:'Refrigerados'}]}/></div>}
-  {error?<div role="alert" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-rose-600">{error}<button type="button" onClick={()=>setAttempt(a=>a+1)} className="ml-3 rounded-lg border px-3 py-2 text-slate-700">Reintentar</button></div>:!config?<div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5"><div className="h-6 w-52 animate-pulse rounded bg-slate-100 motion-reduce:animate-none"/><div className="h-11 animate-pulse rounded-xl bg-slate-100 motion-reduce:animate-none"/><div className="h-24 animate-pulse rounded-xl bg-slate-100 motion-reduce:animate-none"/></div>:kind==='permanent'?<SellerConsiderations metrics={config.metrics} gates={config.gates} branchScope={scaleKey==='refrigerados'?'corrientes_refrigerados':'general'} onDirtyChange={setDirty}/>:<CategoryMonthlyConsiderations month={month} metrics={config.metrics} gates={config.gates} scaleKey={scaleKey} onDirtyChange={setDirty}/>}
+  {error?<div role="alert" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-rose-600">{error}<button type="button" onClick={()=>setAttempt(a=>a+1)} className="ml-3 rounded-lg border px-3 py-2 text-slate-700">Reintentar</button></div>:!config?<div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5"><div className="h-6 w-52 animate-pulse rounded bg-slate-100 motion-reduce:animate-none"/><div className="h-11 animate-pulse rounded-xl bg-slate-100 motion-reduce:animate-none"/><div className="h-24 animate-pulse rounded-xl bg-slate-100 motion-reduce:animate-none"/></div>:null}
+  {configs&&visitedKinds.has('permanent')&&<div hidden={kind!=='permanent'}><SellerConsiderations key={kindKeys.permanent} metrics={configs[scaleKey].metrics} gates={configs[scaleKey].gates} branchScope={scaleKey==='refrigerados'?'corrientes_refrigerados':'general'} onDirtyChange={setPermanentDirty} onSaved={onCustomSaved} sellerRevision={sellerRevision}/></div>}
+  {configs&&visitedKinds.has('monthly')&&<div hidden={kind!=='monthly'}><CategoryMonthlyConsiderations key={kindKeys.monthly} month={month} metrics={configs.general.metrics} gates={configs.general.gates} scaleKey='general' otherConfig={configs.refrigerados} onDirtyChange={setMonthlyDirty} onSaved={onMonthlySaved}/></div>}
   <AlertDialog open={pending!==null} onOpenChange={open=>{if(!open)setPending(null);}}><AlertDialogContent className="rounded-2xl bg-white"><AlertDialogHeader><AlertDialogTitle>Cambios sin guardar</AlertDialogTitle><AlertDialogDescription>Se descartarán los cambios de la consideración actual.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Seguir editando</AlertDialogCancel><AlertDialogAction onClick={()=>{if(pending)apply(pending);setPending(null);}}>Salir sin guardar</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
  </div>;
 }
 
-function CategoryScaleTab({onDirtyChange}:{onDirtyChange:(dirty:boolean)=>void}) {
+function CategoryScaleTab({onDirtyChange,onSaved}:{onDirtyChange:(dirty:boolean)=>void;onSaved:()=>void}) {
  const {colors}=useCategoryColors();
   const [scaleKey,setScaleKey]=useState<CategoryScaleKey>('general');
   const [pendingScale,setPendingScale]=useState<CategoryScaleKey|null>(null);
+  const scaleCache=useRef(new Map<CategoryScaleKey,Awaited<ReturnType<typeof fetchCategoryScaleConfig>>>());
+  const invalidateScale=()=>{scaleCache.current.delete(scaleKey);onSaved();};
   const [settings, setSettings] = useState<CategoryScaleSettings>({
     title: 'Escalas categorización preventa',
     validYear: 2026,
@@ -1480,7 +1499,7 @@ function CategoryScaleTab({onDirtyChange}:{onDirtyChange:(dirty:boolean)=>void})
         setGates(current=>current.filter(item=>item.id!==deleteScaleTarget.id));
       }
       setDeleteScaleTarget(null);
-      notify.success('Elemento eliminado.');
+      invalidateScale();notify.success('Elemento eliminado.');
     }catch(error){notify.error(errorMessage(error,'No se pudo eliminar el elemento.'));}
     finally{setDeletingScale(false);}
   };
@@ -1490,7 +1509,8 @@ function CategoryScaleTab({onDirtyChange}:{onDirtyChange:(dirty:boolean)=>void})
     void (async () => {
       try {
         setLoading(true);
-        const config = await fetchCategoryScaleConfig(scaleKey);
+        const config = scaleCache.current.get(scaleKey)??await fetchCategoryScaleConfig(scaleKey);
+        if(!cancelled)scaleCache.current.set(scaleKey,config);
         if (cancelled) return;
         setSettings(config.settings);
         setSavedSettings(config.settings);
@@ -1586,7 +1606,7 @@ function CategoryScaleTab({onDirtyChange}:{onDirtyChange:(dirty:boolean)=>void})
       }
       setEditingMetricId(null);
       setMetricDraft(null);
-      notify.success('Cuadro de escalas actualizado.');
+      invalidateScale();notify.success('Cuadro de escalas actualizado.');
     } catch (error) {
       notify.error(errorMessage(error, 'No se pudo guardar la métrica.'));
     } finally {
@@ -1635,7 +1655,7 @@ function CategoryScaleTab({onDirtyChange}:{onDirtyChange:(dirty:boolean)=>void})
         );
       }
       setEditingGateId(null);
-      notify.success('Requisito actualizado.');
+      invalidateScale();notify.success('Requisito actualizado.');
     } catch (error) {
       notify.error(errorMessage(error, 'No se pudo guardar el requisito.'));
     } finally {
@@ -1719,7 +1739,7 @@ function CategoryScaleTab({onDirtyChange}:{onDirtyChange:(dirty:boolean)=>void})
                     try {
                       setSavingSettings(true);
                       const next={...settings,percentTolerance:Number(toleranceDraft)};
-                      await updateCategoryScaleSettings(next,scaleKey);
+                      await updateCategoryScaleSettings(next,scaleKey);invalidateScale();
                       setSettings(next);setSavedSettings(next);
                       notify.success('Configuración actualizada.');
                     } catch (error) {

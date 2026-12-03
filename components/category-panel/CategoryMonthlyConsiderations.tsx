@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {CheckCircle2,Save,ShieldCheck,Trash2,History,Pencil} from 'lucide-react';
 import CategoryMonthPicker from '@/components/category-panel/CategoryMonthPicker';
 import {getActivePersonnelPeople,type CommercialPerson} from '@/lib/commercialPersonnelMaster';
@@ -19,20 +19,24 @@ const branches=[
 type Choice={key:string;label:string;person:CommercialPerson};
 const levels=[{value:'none',label:'Sin consideración'},{value:'junior',label:'Reconocer Junior'},{value:'semi',label:'Reconocer Semi Senior'},{value:'senior',label:'Reconocer Senior'}];
 export default function CategoryMonthlyConsiderations({
- month,metrics,gates,scaleKey='general',onDirtyChange
-}:{month:string;metrics:CategoryScaleMetric[];gates:CategoryScaleGate[];scaleKey?:CategoryScaleKey;onDirtyChange?:(dirty:boolean)=>void}){
+ month,metrics,gates,scaleKey='general',onDirtyChange,onSaved,otherConfig
+}:{month:string;metrics:CategoryScaleMetric[];gates:CategoryScaleGate[];scaleKey?:CategoryScaleKey;onDirtyChange?:(dirty:boolean)=>void;onSaved?:(month:string)=>void;otherConfig?:{metrics:CategoryScaleMetric[];gates:CategoryScaleGate[]}}){
  const [selectedMonth,setSelectedMonth]=useState(()=>month||new Date().getFullYear()+'-'+String(new Date().getMonth()+1).padStart(2,'0'));
  const [otherScale,setOtherScale]=useState<{metrics:CategoryScaleMetric[];gates:CategoryScaleGate[]}|null>(null);
  const [scaleError,setScaleError]=useState('');
  useEffect(()=>{
+  if(otherConfig){setOtherScale(otherConfig);setScaleError('');return;}
   let live=true;setOtherScale(null);setScaleError('');
   void fetchCategoryScaleConfig(scaleKey==='general'?'refrigerados':'general')
    .then(config=>{if(live)setOtherScale({metrics:config.metrics,gates:config.gates});})
    .catch(error=>{if(live)setScaleError(errorMessage(error,'No se pudo cargar la escala complementaria.'));});
   return()=>{live=false;};
- },[scaleKey]);
+ },[scaleKey,otherConfig]);
  const [people,setPeople]=useState<CommercialPerson[]>([]);
  const [records,setRecords]=useState<MonthlyConsideration[]>([]);
+ const recordCache=useRef(new Map<string,MonthlyConsideration[]>());
+ const peopleCache=useRef<CommercialPerson[]|null>(null);
+ const auditCache=useRef(new Map<string,{rows:MonthlyConsiderationAudit[];total:number}>());
  const [loading,setLoading]=useState(true);
  const [saving,setSaving]=useState(false);
  const [selected,setSelected]=useState('');
@@ -50,6 +54,7 @@ export default function CategoryMonthlyConsiderations({
  const [auditLoading,setAuditLoading]=useState(false);
  const [auditError,setAuditError]=useState('');
  const [auditRefresh,setAuditRefresh]=useState(0);
+ const [monthRefresh,setMonthRefresh]=useState(0);
  const [revoke,setRevoke]=useState<MonthlyConsideration|null>(null);
  const [revokeReason,setRevokeReason]=useState('');
  const [revoking,setRevoking]=useState(false);
@@ -75,8 +80,10 @@ export default function CategoryMonthlyConsiderations({
  useEffect(()=>{setHistoryPage(0);setExpandedAudit(null);},[selectedMonth,historyBranch,historySeller,historyMode]);
  useEffect(()=>{
   if(!historyOpen||historyMode!=='audit')return;
+  const key=JSON.stringify([selectedMonth,historyPage,historyBranch,historySellerId]);const cached=auditCache.current.get(key);
+  if(cached){setAudit(cached.rows);setAuditTotal(cached.total);setAuditError('');setAuditLoading(false);return;}
   let live=true;setAuditLoading(true);setAuditError('');setAudit([]);
-  void fetchMonthlyConsiderationHistory(selectedMonth,historyPage,{branch:historyBranch==='all'?undefined:historyBranch,sellerId:historySellerId}).then(result=>{if(live){setAudit(result.rows);setAuditTotal(result.total);}}).catch(e=>{if(live)setAuditError(errorMessage(e,'No se pudo cargar el historial.'));}).finally(()=>{if(live)setAuditLoading(false);});
+  void fetchMonthlyConsiderationHistory(selectedMonth,historyPage,{branch:historyBranch==='all'?undefined:historyBranch,sellerId:historySellerId}).then(result=>{if(live){auditCache.current.set(key,result);setAudit(result.rows);setAuditTotal(result.total);}}).catch(e=>{if(live)setAuditError(errorMessage(e,'No se pudo cargar el historial.'));}).finally(()=>{if(live)setAuditLoading(false);});
   return()=>{live=false;};
  },[historyOpen,historyMode,selectedMonth,historyPage,historyBranch,historySellerId,auditRefresh]);
  const record=records.find(r=>r.branch_key+':'+r.seller_id===selected);
@@ -89,12 +96,14 @@ export default function CategoryMonthlyConsiderations({
  useEffect(()=>{if(!dirty)return;const unload=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',unload);return()=>window.removeEventListener('beforeunload',unload);},[dirty]);
  useEffect(()=>{
   let live=true;setLoading(true);setLoadFailed(false);setRecords([]);setSelected('');setSelectedKeys([]);setBatchRetry(false);setSearch('');
-  void Promise.all([getActivePersonnelPeople(),fetchMonthlyConsiderations(selectedMonth)])
-   .then(([persons,saved])=>{if(live){setPeople(persons);setRecords(saved);}})
+  const cached=recordCache.current.get(selectedMonth);
+  if(cached&&peopleCache.current){setPeople(peopleCache.current);setRecords(cached);setLoading(false);return;}
+  void Promise.all([peopleCache.current?Promise.resolve(peopleCache.current):getActivePersonnelPeople(),cached?Promise.resolve(cached):fetchMonthlyConsiderations(selectedMonth)])
+   .then(([persons,saved])=>{if(live){peopleCache.current=persons;recordCache.current.set(selectedMonth,saved);setPeople(persons);setRecords(saved);}})
    .catch(e=>{if(live){setLoadFailed(true);notify.error(errorMessage(e,'No se pudieron cargar las consideraciones mensuales.'));}})
    .finally(()=>{if(live)setLoading(false);});
   return()=>{live=false;};
- },[selectedMonth]);
+ },[selectedMonth,monthRefresh]);
  function openSeller(key:string){
   setSelectedKeys(key?[key]:[]);
   const saved=records.find(r=>r.branch_key+':'+r.seller_id===key);
@@ -153,8 +162,8 @@ export default function CategoryMonthlyConsiderations({
      successes.push(saved);
     }catch(e){failures.push(key);notify.error((choices.find(c=>c.key===key)?.label??key)+': '+errorMessage(e,'No se pudo guardar.'));}
    }
-   if(successes.length)setAuditRefresh(v=>v+1);
-   setRecords(current=>[...current.filter(r=>!successes.some(saved=>saved.branch_key===r.branch_key&&saved.seller_id===r.seller_id)),...successes]);
+   if(successes.length){for(const key of auditCache.current.keys())if(JSON.parse(key)[0]===selectedMonth)auditCache.current.delete(key);setAuditRefresh(v=>v+1);onSaved?.(selectedMonth);}
+   const next=[...records.filter(r=>!successes.some(saved=>saved.branch_key===r.branch_key&&saved.seller_id===r.seller_id)),...successes];recordCache.current.set(selectedMonth,next);setRecords(next);
    if(failures.length){
     if(batch&&successes.length){setBatchRetry(true);setSelectedKeys(failures);setSelected(failures[0]);}
     if(successes.length)notify.warning(successes.length+' guardados; '+failures.length+' pendientes. Revisá los errores antes de reintentar.');
@@ -172,16 +181,17 @@ export default function CategoryMonthlyConsiderations({
  async function confirmRevoke(){
   if(!revoke||revoking||dirty||saving||revokeReason.trim().length<10)return;
   setRevoking(true);
-  try{const saved=await revokeMonthlyConsideration(revoke,revokeReason.trim());setRecords(old=>old.map(r=>r.branch_key===saved.branch_key&&r.seller_id===saved.seller_id?saved:r));if(selected===saved.branch_key+':'+saved.seller_id){setMetricLevels({});setGateExemptions({});setReason(saved.reason);setBaseline(serialize({}, {}, saved.reason));}setAuditRefresh(v=>v+1);setRevoke(null);notify.success('Consideración anulada. Se conservó el historial.');}
+  try{const saved=await revokeMonthlyConsideration(revoke,revokeReason.trim());const next=records.map(r=>r.branch_key===saved.branch_key&&r.seller_id===saved.seller_id?saved:r);recordCache.current.set(saved.month,next);setRecords(next);for(const key of auditCache.current.keys())if(JSON.parse(key)[0]===saved.month)auditCache.current.delete(key);onSaved?.(selectedMonth);if(selected===saved.branch_key+':'+saved.seller_id){setMetricLevels({});setGateExemptions({});setReason(saved.reason);setBaseline(serialize({}, {}, saved.reason));}setAuditRefresh(v=>v+1);setRevoke(null);notify.success('Consideración anulada. Se conservó el historial.');}
   catch(e){notify.error(errorMessage(e,'No se pudo anular la consideración.'));}finally{setRevoking(false);}
  }
+ function refreshHistory(){if(dirty||saving||revoking||loading||auditLoading)return;recordCache.current.delete(selectedMonth);for(const key of auditCache.current.keys())if(JSON.parse(key)[0]===selectedMonth)auditCache.current.delete(key);setMonthRefresh(v=>v+1);setAuditRefresh(v=>v+1);}
  const historyTotal=historyMode==='active'?activeHistory.length:auditTotal;
  return <section className="mt-6 rounded-[24px] border border-slate-200 bg-white p-5 sm:p-6">
   <div className="flex flex-wrap items-center justify-between gap-3">
    <div><h3 className="text-lg font-semibold text-slate-900">Consideraciones mensuales</h3>
     <p className="mt-1 text-xs text-slate-500">Reconocimientos excepcionales por mes. No modifican KPI ni las escalas permanentes.</p></div>
    <div className="flex flex-wrap items-center gap-2">
-    <button type="button" aria-expanded={historyOpen} aria-controls="monthly-consideration-history" disabled={saving||revoking} onClick={()=>{setHistoryOpen(open=>!open);setHistoryPage(0);setAuditRefresh(v=>v+1);}} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors duration-200 hover:bg-slate-50 disabled:opacity-40"><History className="h-4 w-4"/>{historyOpen?'Ocultar historial':'Consultar historial'}</button>
+    <button type="button" aria-expanded={historyOpen} aria-controls="monthly-consideration-history" disabled={saving||revoking} onClick={()=>{setHistoryOpen(open=>!open);}} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors duration-200 hover:bg-slate-50 disabled:opacity-40"><History className="h-4 w-4"/>{historyOpen?'Ocultar historial':'Consultar historial'}</button>
     <span className="text-xs text-slate-500">Mes</span>
     <CategoryMonthPicker value={selectedMonth} onChange={requestMonth} disabled={saving||loading||revoking} minMonth="2026-10" label="Mes de consideración"/>
    </div>
@@ -248,7 +258,7 @@ export default function CategoryMonthlyConsiderations({
   </>}
   {historyOpen&&<div id="monthly-consideration-history" className="mt-6 border-t border-slate-200 pt-5">
    <div className="flex flex-wrap items-center justify-between gap-3"><h4 className="flex items-center gap-2 text-base font-semibold text-slate-900"><History className="h-4 w-4"/>Historial de consideraciones</h4>
-    <div className="flex gap-1 rounded-xl bg-slate-100 p-1">{(['active','audit'] as const).map(mode=><button key={mode} type="button" aria-pressed={historyMode===mode} onClick={()=>{setHistoryMode(mode);setHistoryPage(0);}} className={'rounded-lg px-3 py-2 text-xs font-medium transition-colors duration-200 '+(historyMode===mode?'bg-white text-slate-900 shadow-sm':'text-slate-500')}>{mode==='active'?'Vigentes':'Todas las revisiones'}</button>)}</div>
+    <button type="button" disabled={dirty||saving||revoking||loading||auditLoading} onClick={refreshHistory} className="rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-40">Actualizar historial</button><div className="flex gap-1 rounded-xl bg-slate-100 p-1">{(['active','audit'] as const).map(mode=><button key={mode} type="button" aria-pressed={historyMode===mode} onClick={()=>{setHistoryMode(mode);setHistoryPage(0);}} className={'rounded-lg px-3 py-2 text-xs font-medium transition-colors duration-200 '+(historyMode===mode?'bg-white text-slate-900 shadow-sm':'text-slate-500')}>{mode==='active'?'Vigentes':'Todas las revisiones'}</button>)}</div>
    </div>
    <div className="mt-3 grid gap-2 sm:grid-cols-2">
     <RedcomSelect aria-label="Filtrar historial por sucursal" value={historyBranch} onValueChange={setHistoryBranch} accent="neutral" options={[{value:'all',label:'Todas las sucursales'},...branches.map(b=>({value:b.key,label:b.label}))]}/>

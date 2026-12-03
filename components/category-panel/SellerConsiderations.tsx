@@ -50,8 +50,8 @@ function RuleEditor({rule, inherited, onChange}: {
 }
 
 export default function SellerConsiderations({
-  metrics, gates,branchScope='general',onDirtyChange,
-}: {metrics: CategoryScaleMetric[]; gates: CategoryScaleGate[];branchScope?:'general'|'corrientes_refrigerados';onDirtyChange?:(dirty:boolean)=>void}) {
+  metrics, gates,branchScope='general',onDirtyChange,onSaved,sellerRevision=0,
+}: {metrics: CategoryScaleMetric[]; gates: CategoryScaleGate[];branchScope?:'general'|'corrientes_refrigerados';onDirtyChange?:(dirty:boolean)=>void;onSaved?:()=>void;sellerRevision?:number}) {
   const [sellers,setSellers]=useState<Seller[]>([]);
   const [entries,setEntries]=useState<SellerConsideration[]>([]);
   const [loading,setLoading]=useState(true);
@@ -91,7 +91,7 @@ export default function SellerConsiderations({
       finally{if(mounted)setLoading(false);}
     })();
     return ()=>{mounted=false;};
-  },[]);
+  },[sellerRevision]);
 
   const scopedSellers=useMemo(()=>sellers.filter(s=>branchScope==='corrientes_refrigerados'?s.branch_key==='corrientes_refrigerados':s.branch_key!=='corrientes_refrigerados'),[sellers,branchScope]);
   const scopedEntries=useMemo(()=>entries.filter(e=>branchScope==='corrientes_refrigerados'?e.branch_key==='corrientes_refrigerados':e.branch_key!=='corrientes_refrigerados'),[entries,branchScope]);
@@ -131,7 +131,7 @@ export default function SellerConsiderations({
     try {
       setSaving(true);
       const member=(key:string)=>{const i=key.lastIndexOf(':');return {branchKey:key.slice(0,i),sellerId:Number(key.slice(i+1))};};
-      await saveSellerConsiderationGroup({members:selected.map(member),original:original.map(member),groupId,reason,metricRules,gateRules});
+      await saveSellerConsiderationGroup({members:selected.map(member),original:original.map(member),groupId,reason,metricRules,gateRules});onSaved?.();
       setEntries(await fetchSellerConsiderations());
       setEditing(false);setConfirmSave(false);
       notify.success('Consideraciones guardadas para '+selected.length+' vendedor(es).');
@@ -141,7 +141,7 @@ export default function SellerConsiderations({
   async function remove(entry:SellerConsideration){
     try {
       setDeleting(true);
-      await deleteSellerConsideration(entry.branch_key,entry.seller_id);
+      await deleteSellerConsideration(entry.branch_key,entry.seller_id);onSaved?.();
       setEntries(old=>old.filter(x=>x!==entry && !(x.branch_key===entry.branch_key && x.seller_id===entry.seller_id)));
       if(selected.includes(entryKey(entry))){setSelected([]);setOriginal([]);setGroupId(null);setEditing(false);}
       notify.success('Consideraciones eliminadas.');

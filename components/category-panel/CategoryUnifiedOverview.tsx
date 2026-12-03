@@ -1,7 +1,7 @@
 'use client';
 import {useCategoryColors} from '@/components/providers/CategoryColorsProvider';
 import {categoryStyle} from '@/lib/categoryColors';
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {AnimatePresence,motion,useReducedMotion} from 'framer-motion';
 import {supabase} from '@/lib/supabaseClient';
 import {notify,errorMessage} from '@/lib/notifications';
@@ -40,18 +40,24 @@ const duration=(start:string|null,end:string|null)=>{
  return Number.isFinite(result)&&result>=0?result:null;
 };
 const displayDuration=(v:number)=>[Math.floor(v/3600),Math.floor(v%3600/60),Math.round(v%60)].map(x=>String(x).padStart(2,'0')).join(':');
-type BranchScopeProps={mode?:'cards'|'detail';branchScope?:string;scopedDaily?:Daily[];scopedPersonnel?:Array<{id:number;name:string;branch:string;role:string;superior:string;force:string}>;scopedMetrics?:CategoryScaleMetric[];scopedGates?:CategoryScaleGate[];scopedConsiderations?:MonthlyConsideration[];scopedCustomScales?:SellerConsideration[];scopedTolerance?:number};
-export default function CategoryUnifiedOverview({rows,projections,month,availableMonths,loadingMonth,mode='detail',branchScope,scopedDaily,scopedPersonnel,scopedMetrics,scopedGates,scopedConsiderations,scopedCustomScales,scopedTolerance}:{rows:CategoryPanelRow[];projections:KpiProjection[];month:string;onMonthChange?:(month:string)=>void;availableMonths:string[];loadingMonth:boolean}&BranchScopeProps){
+type BranchScopeProps={scaleRevision?:number;customRevision?:number;monthlyRevision?:{month:string;version:number};sigoRevision?:number;mode?:'cards'|'detail';branchScope?:string;scopedDaily?:Daily[];scopedPersonnel?:Array<{id:number;name:string;branch:string;role:string;superior:string;force:string}>;scopedMetrics?:CategoryScaleMetric[];scopedGates?:CategoryScaleGate[];scopedConsiderations?:MonthlyConsideration[];scopedCustomScales?:SellerConsideration[];scopedTolerance?:number};
+export default function CategoryUnifiedOverview({rows,projections,month,availableMonths,loadingMonth,mode='detail',branchScope,scopedDaily,scopedPersonnel,scopedMetrics,scopedGates,scopedConsiderations,scopedCustomScales,scopedTolerance,scaleRevision=0,customRevision=0,monthlyRevision,sigoRevision=0}:{rows:CategoryPanelRow[];projections:KpiProjection[];month:string;onMonthChange?:(month:string)=>void;availableMonths:string[];loadingMonth:boolean}&BranchScopeProps){
  const {colors:categoryColors}=useCategoryColors();
  const [daily,setDaily]=useState<Daily[]>([]);
  const [monthlyConsiderations,setMonthlyConsiderations]=useState<MonthlyConsideration[]>([]);
+ const monthlyCache=useRef(new Map<string,MonthlyConsideration[]>());
+ const dailyCache=useRef(new Map<string,Daily[]>());
+ useEffect(()=>{if(monthlyRevision?.month)monthlyCache.current.delete((branchScope??'all')+':'+monthlyRevision.month);},[monthlyRevision,branchScope]);
+ useEffect(()=>{dailyCache.current.clear();},[sigoRevision]);
  useEffect(()=>{
   if(scopedConsiderations){setMonthlyConsiderations(scopedConsiderations);return;}
+  if(!month){setMonthlyConsiderations([]);return;}
+  const key=(branchScope??'all')+':'+month;const cached=monthlyCache.current.get(key);if(cached){setMonthlyConsiderations(cached);return;}
   let live=true;
-  void fetchMonthlyConsiderations(month,branchScope).then(records=>{if(live)setMonthlyConsiderations(records);})
+  void fetchMonthlyConsiderations(month,branchScope).then(records=>{if(live){monthlyCache.current.set(key,records);setMonthlyConsiderations(records);}})
    .catch(e=>{if(live)notify.error(errorMessage(e,'No se pudieron consultar las consideraciones del mes.'));});
   return()=>{live=false;};
- },[month,branchScope,scopedConsiderations]);
+ },[month,branchScope,scopedConsiderations,monthlyRevision]);
  const considerationMap=useMemo(()=>new Map(monthlyConsiderations.map(r=>[r.branch_key+':'+r.seller_id,r])),[monthlyConsiderations]);
  const considerationFor=(key:string,id:number)=>considerationMap.get(key+':'+id)??null;
  const [customScales,setCustomScales]=useState<SellerConsideration[]>([]);
@@ -61,7 +67,7 @@ export default function CategoryUnifiedOverview({rows,projections,month,availabl
   let live=true;setCustomScalesLoaded(false);
   void fetchSellerConsiderations(branchScope).then(records=>{if(live){setCustomScales(records);setCustomScalesLoaded(true);}}).catch(e=>{if(live)notify.error(errorMessage(e,'No se pudieron cargar las escalas personalizadas.'));});
   return()=>{live=false;};
- },[branchScope,scopedCustomScales,month]);
+ },[branchScope,scopedCustomScales,customRevision]);
  const customScaleMap=useMemo(()=>new Map(customScales.map(r=>[r.branch_key+':'+r.seller_id,r])),[customScales]);
  const customScaleFor=(key:string,id:number)=>customScaleMap.get(key+':'+id)??null;
  const [loading,setLoading]=useState(!branchScope);
@@ -85,7 +91,7 @@ export default function CategoryUnifiedOverview({rows,projections,month,availabl
   if(branchScope){setScaleMetrics(scopedMetrics??[]);setScaleGates(scopedGates??[]);setPercentTolerance(scopedTolerance??1);setScaleLoaded(true);return;}
   let active=true;void Promise.all([fetchCategoryScaleConfig('general'),fetchCategoryScaleConfig('refrigerados')]).then(([general,refrigerados])=>{if(active){setScaleMetrics(general.metrics);setScaleGates(general.gates);setPercentTolerance(general.settings.percentTolerance);setRefrigeratedScale({metrics:refrigerados.metrics,gates:refrigerados.gates,tolerance:refrigerados.settings.percentTolerance});setScaleLoaded(true);}}).catch(error=>notify.error(errorMessage(error,'No se pudieron cargar las escalas.')));
   return()=>{active=false;};
- },[branchScope,scopedMetrics,scopedGates,scopedTolerance]);
+ },[branchScope,scopedMetrics,scopedGates,scopedTolerance,scaleRevision]);
  const scaleFor=(key:string)=>!branchScope&&key==='corrientes_refrigerados'&&refrigeratedScale
   ?{metrics:refrigeratedScale.metrics,gates:refrigeratedScale.gates,tolerance:refrigeratedScale.tolerance}
   :{metrics:scaleMetrics,gates:scaleGates,tolerance:percentTolerance};
@@ -98,6 +104,7 @@ export default function CategoryUnifiedOverview({rows,projections,month,availabl
  useEffect(()=>{
   if(branchScope){setDaily(scopedDaily??[]);setLoading(false);return;}
   if(!month){setLoading(false);setDaily([]);return;}
+  const cached=dailyCache.current.get(month);if(cached){setDaily(cached);setLoading(false);return;}
   let active=true;setLoading(true);setDaily([]);
   (async()=>{
    const records:Daily[]=[];let offset=0;
@@ -107,10 +114,10 @@ export default function CategoryUnifiedOverview({rows,projections,month,availabl
     records.push(...(data??[]) as Daily[]);
     if((data??[]).length<1000)break;offset+=1000;
    }
-   if(active)setDaily(records);
+   if(active){dailyCache.current.set(month,records);setDaily(records);}
   })().catch(e=>{if(active)notify.error(errorMessage(e,'No se pudieron cargar los horarios del mes.'));}).finally(()=>{if(active)setLoading(false)});
   return()=>{active=false};
- },[month,branchScope,scopedDaily]);
+ },[month,branchScope,scopedDaily,sigoRevision]);
  const stats=useMemo(()=>{
   const group=new Map<string,{sum:number;days:number}>();
   for(const day of daily){
