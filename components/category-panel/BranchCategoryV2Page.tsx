@@ -23,11 +23,12 @@ import {getCategoryV2ClosureResults,countCategoryV2ElapsedDays} from '@/lib/cate
 import {fetchMonthlyConsiderations,type MonthlyConsideration} from '@/lib/categoryMonthlyConsiderations';
 import {AlertDialog,AlertDialogAction,AlertDialogCancel,AlertDialogContent,AlertDialogDescription,AlertDialogFooter,AlertDialogHeader,AlertDialogTitle} from '@/components/ui/alert-dialog';
 
+import {fetchSellerConsiderations,type SellerConsideration} from '@/lib/categorySellerConsiderations';
 type Scope={key:string;userBranch:string;branch:string;force:string;label:string;basePath:string};
 type Daily={visit_date:string;branch:string;sales_force:string;seller_id:number|null;seller_name:string;first_visit:string|null;last_visit:string|null;corrected_start:string|null;corrected_end:string|null;reason:string|null};
 type Person={id:number;name:string;branch:string;role:string;superior:string;force:string};
-type Snapshot={percentTolerance:number;months:string[];rows:Record<string,unknown>[];projections:KpiProjection[];daily:Daily[];personnel:Person[];metrics:CategoryScaleMetric[];gates:CategoryScaleGate[];considerations:MonthlyConsideration[]};
-const EMPTY:Snapshot={percentTolerance:1,months:[],rows:[],projections:[],daily:[],personnel:[],metrics:[],gates:[],considerations:[]};
+type Snapshot={percentTolerance:number;months:string[];rows:Record<string,unknown>[];projections:KpiProjection[];daily:Daily[];personnel:Person[];metrics:CategoryScaleMetric[];gates:CategoryScaleGate[];considerations:MonthlyConsideration[];customScales:SellerConsideration[]};
+const EMPTY:Snapshot={percentTolerance:1,months:[],rows:[],projections:[],daily:[],personnel:[],metrics:[],gates:[],considerations:[],customScales:[]};
 export default function BranchCategoryV2Page({scope,children}:{scope:Scope;children?:ReactNode}){
  const pathname=usePathname();
  const view=pathname.endsWith('/horarios-sigo')?'horarios-sigo':pathname.endsWith('/detalle-categorias')?'detalle-categorias':'categorias';
@@ -67,11 +68,11 @@ export default function BranchCategoryV2Page({scope,children}:{scope:Scope;child
   setConfirming(true);
   try{
    // Reconsultar para confirmar sobre el estado más reciente, no una pestaña cacheada.
-   const [{data:latest,error:latestError},{data:excluded,error:excludedError},considerations]=await Promise.all([
+   const [{data:latest,error:latestError},{data:excluded,error:excludedError},considerations,customScales]=await Promise.all([
     supabase.rpc('branch_category_v2_data',{p_branch_key:scope.key,p_month:month}),
     supabase.from('category_nonworking_days').select('day').gte('day',month+'-01')
      .lt('day',new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),1)).toISOString().slice(0,10)),
-    fetchMonthlyConsiderations(month,scope.key)
+    fetchMonthlyConsiderations(month,scope.key),fetchSellerConsiderations(scope.key)
    ]);
    if(latestError)throw latestError;
    if(excludedError)throw excludedError;
@@ -81,7 +82,7 @@ export default function BranchCategoryV2Page({scope,children}:{scope:Scope;child
    const results=getCategoryV2ClosureResults({
     rows:data.rows.map(row=>fromDbRow(row as Parameters<typeof fromDbRow>[0])),
     projections:data.projections,personnel:data.personnel,daily:data.daily,
-    metrics:data.metrics,gates:data.gates,considerations,percentTolerance:data.percentTolerance
+    metrics:data.metrics,gates:data.gates,considerations,customScales,percentTolerance:data.percentTolerance
    },scope.key,scope.branch,scope.force,elapsed);
    const {data:confirmed,error:confirmError}=await supabase.rpc('confirm_category_v2_closure',{
     p_branch_key:scope.key,p_month:month,p_results:results,
@@ -98,13 +99,13 @@ export default function BranchCategoryV2Page({scope,children}:{scope:Scope;child
   if(authLoading||permissionsLoading||!canSeeCategories)return;
   let active=true;
   setBusy(true);setError('');
-  void Promise.all([supabase.rpc('branch_category_v2_data',{p_branch_key:scope.key,p_month:month}),fetchMonthlyConsiderations(month,scope.key)])
-   .then(([{data,error},considerations])=>{
+  void Promise.all([supabase.rpc('branch_category_v2_data',{p_branch_key:scope.key,p_month:month}),fetchMonthlyConsiderations(month,scope.key),fetchSellerConsiderations(scope.key)])
+   .then(([{data,error},considerations,customScales])=>{
      if(!active)return;
      if(error)throw error;
      const result=data as Snapshot|null;
      if(!result)throw new Error('No se recibieron datos de la sucursal.');
-     setSnapshot({...result,considerations});
+     setSnapshot({...result,considerations,customScales});
      setHasScales(true);
      setLoadedMonth(month);
    }).catch(e=>{
@@ -149,7 +150,7 @@ export default function BranchCategoryV2Page({scope,children}:{scope:Scope;child
       {error&&<div role="alert" className="mt-6 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">{error}</div>}
       <div hidden={loadedMonth!==month||Boolean(error)}>
        <CategoryUnifiedOverview rows={rows} projections={snapshot.projections} month={month} availableMonths={snapshot.months} loadingMonth={busy} mode={view==='detalle-categorias'?'detail':'cards'}
-        branchScope={scope.key} scopedDaily={snapshot.daily} scopedPersonnel={snapshot.personnel} scopedMetrics={snapshot.metrics} scopedGates={snapshot.gates} scopedConsiderations={snapshot.considerations} scopedTolerance={snapshot.percentTolerance}/>
+        branchScope={scope.key} scopedDaily={snapshot.daily} scopedPersonnel={snapshot.personnel} scopedMetrics={snapshot.metrics} scopedGates={snapshot.gates} scopedConsiderations={snapshot.considerations} scopedCustomScales={snapshot.customScales} scopedTolerance={snapshot.percentTolerance}/>
       </div>
     </div>}
     <AlertDialog open={confirmationOpen} onOpenChange={open=>{if(!confirming)setConfirmationOpen(open);}}>

@@ -1,3 +1,4 @@
+import type {SellerConsideration} from '@/lib/categorySellerConsiderations';
 import type { CategoryScaleGate, CategoryScaleMetric } from '@/lib/categoryScale';
 import type {MonthlyConsideration} from '@/lib/categoryMonthlyConsiderations';
 
@@ -18,8 +19,8 @@ export function resolveCategoryTolerance(value:number|undefined):number{
 export type CategoryLevel='JUNIOR'|'SEMI SENIOR'|'SENIOR';
 export type CategoryAssessment={label:string;status:'qualified'|'pending'|'blocked';score:number|null;details:string;tiers:TierAssessment[];gates:GateAssessment[]};
 export type TierAssessment={label:CategoryLevel;score:number;maximum:number;passed:boolean;missing:string[];lines:TierMetricAssessment[]};
-export type TierMetricAssessment={id:number;name:string;unit:string;weight:number;actual:number|null;required:number|string|null;passed:boolean|null;projected:boolean;considered:boolean;rawPassed:boolean|null};
-export type GateAssessment={label:string;actual:number|null;required:number;unit:string;passed:boolean|null;considered:boolean;rawPassed:boolean|null;kind:'route'|'effectiveness'};
+export type TierMetricAssessment={id:number;name:string;unit:string;weight:number;actual:number|null;required:number|string|null;passed:boolean|null;projected:boolean;considered:boolean;rawPassed:boolean|null;scaleRule?:'exempt'|'custom';weightRule?:'exempt'|'custom'};
+export type GateAssessment={label:string;actual:number|null;required:number;unit:string;passed:boolean|null;considered:boolean;rawPassed:boolean|null;kind:'route'|'effectiveness';scaleRule?:'exempt'|'custom'};
 
 const normalized=(value:string)=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
 const tierKeys=[
@@ -64,7 +65,7 @@ function parseRequirement(value:string,kind:'route'|'effectiveness'):number|null
  const raw=text.match(/\d+(?:\.\d+)?/);
  return raw?Number(raw[0]):null;
 }
-export function gateBreakdown(input:SellerCategoryInput,gates:CategoryScaleGate[],consideration?:MonthlyConsideration|null,percentTolerance=CATEGORY_PERCENT_TOLERANCE):GateAssessment[]{
+export function gateBreakdown(input:SellerCategoryInput,gates:CategoryScaleGate[],consideration?:MonthlyConsideration|null,percentTolerance=CATEGORY_PERCENT_TOLERANCE,customScale?:SellerConsideration|null):GateAssessment[]{
  const defs=[
   {kind:'route' as const,label:'Horario de ruta',fallback:DEFAULT_ROUTE_MINUTES/60,actual:input.routeHours,unit:'h'},
   {kind:'effectiveness' as const,label:'Efectividad',fallback:DEFAULT_EFFECTIVENESS,actual:input.effectiveness,unit:'%'},
@@ -72,39 +73,44 @@ export function gateBreakdown(input:SellerCategoryInput,gates:CategoryScaleGate[
  return defs.map(def=>{
   const configured=gates.find(g=>{const n=normalized(g.label);return def.kind==='route'?n.includes('hora')||n.includes('ruta'):n.includes('efectividad')});
   const parsed=configured?parseRequirement(configured.valueText,def.kind):null;
-  const required=parsed??def.fallback;
+  const rule=configured?customScale?.gate_rules?.[String(configured.id)]:undefined;
+  const required=rule?.mode==='custom'?(def.kind==='route'?parseRequirement(String(rule.value.toFixed(2)),def.kind)??def.fallback:rule.value):parsed??def.fallback;
   const actual=def.actual!==null&&Number.isFinite(def.actual)?def.actual:null;
   const rawPassed=actual===null?null:meetsRequirement(actual,required,def.kind==='effectiveness'?resolveCategoryTolerance(percentTolerance):0);
-  const considered=Boolean(consideration?.gate_exemptions?.[def.kind])&&rawPassed!==true;
-  return {kind:def.kind,label:def.label,unit:def.unit,required,actual,rawPassed,considered,passed:considered?true:rawPassed};
+  const considered=Boolean(consideration?.gate_exemptions?.[def.kind])&&rawPassed!==true&&rule?.mode!=='exempt';
+  return {scaleRule:rule?.mode,kind:def.kind,label:def.label,unit:def.unit,required,actual,rawPassed,considered,passed:rule?.mode==='exempt'||considered?true:rawPassed};
  });
 }
-export function scoreByCategory(input:SellerCategoryInput,projectedCategory:string|null,metrics:CategoryScaleMetric[],consideration?:MonthlyConsideration|null,percentTolerance=CATEGORY_PERCENT_TOLERANCE):TierAssessment[]{
- const active=metrics.filter(m=>m.weightPercent>0);
+export function scoreByCategory(input:SellerCategoryInput,projectedCategory:string|null,metrics:CategoryScaleMetric[],consideration?:MonthlyConsideration|null,percentTolerance=CATEGORY_PERCENT_TOLERANCE,customScale?:SellerConsideration|null):TierAssessment[]{
+ const active=metrics.filter(m=>m.weightPercent>0||customScale?.metric_rules?.[String(m.id)]?.weight?.mode==='custom');
  const projectedRank=categoryRank(projectedCategory);
  return tierKeys.map(tier=>{
   const lines=active.map(metric=>{
    const projected=projectedMetric(metric.metricName);
-   const actual=projected?null:measure(metric.metricName,input);
-   const required=projected?tier.label:metric[tier.key];
-   const rawPassed=projected
+   const actual=measure(metric.metricName,input);
+   const rules=customScale?.metric_rules?.[String(metric.id)];
+   const rule=rules?.[tier.key==='seniorValue'?'senior':tier.key==='semiSeniorValue'?'semi':'junior'];
+   const weightRule=rules?.weight;
+   const weight=weightRule?.mode==='exempt'?0:weightRule?.mode==='custom'?Math.max(0,weightRule.value):metric.weightPercent;
+   const required=rule?.mode==='custom'?rule.value:projected?tier.label:metric[tier.key];
+   const rawPassed=projected&&rule?.mode!=='custom'
     ?projectedRank===null?null:projectedRank>=tier.rank
     :actual===null||!Number.isFinite(actual)||typeof required!=='number'?null:meetsRequirement(actual,required,hasPercentageTolerance(metric.metricName,metric.valueType)?resolveCategoryTolerance(percentTolerance):0);
    const level=consideration?.metric_levels?.[String(metric.id)];
    const recognizedRank=level==='senior'?3:level==='semi'?2:level==='junior'?1:0;
-   const considered=recognizedRank>=tier.rank&&rawPassed!==true;
-   const passed=considered?true:rawPassed;
-   return {id:metric.id,name:metric.metricName,unit:metric.valueType,weight:metric.weightPercent,actual,required,passed,rawPassed,considered,projected} satisfies TierMetricAssessment;
+   const considered=recognizedRank>=tier.rank&&rawPassed!==true&&rule?.mode!=='exempt';
+   const passed=rule?.mode==='exempt'||considered?true:rawPassed;
+   return {id:metric.id,name:metric.metricName,unit:metric.valueType,weight,actual,required,passed,rawPassed,considered,projected:projected&&rule?.mode!=='custom',scaleRule:rule?.mode,weightRule:weightRule?.mode} satisfies TierMetricAssessment;
   });
   const score=lines.reduce((sum,line)=>sum+(line.passed===true?line.weight:0),0);
   const maximum=lines.reduce((sum,line)=>sum+line.weight,0);
   return {label:tier.label,score,maximum,passed:score+1e-9>=CATEGORY_PASS_SCORE,missing:lines.filter(line=>line.passed===null).map(line=>line.name),lines};
  });
 }
-export function assessSellerCategory(input:SellerCategoryInput,metrics:CategoryScaleMetric[],gates:CategoryScaleGate[],projectedCategory:string|null=null,consideration?:MonthlyConsideration|null,percentTolerance=CATEGORY_PERCENT_TOLERANCE):CategoryAssessment{
- const tiers=scoreByCategory(input,projectedCategory,metrics,consideration,percentTolerance);
- const checks=gateBreakdown(input,gates,consideration,percentTolerance);
- if(!metrics.some(m=>m.weightPercent>0))
+export function assessSellerCategory(input:SellerCategoryInput,metrics:CategoryScaleMetric[],gates:CategoryScaleGate[],projectedCategory:string|null=null,consideration?:MonthlyConsideration|null,percentTolerance=CATEGORY_PERCENT_TOLERANCE,customScale?:SellerConsideration|null):CategoryAssessment{
+ const tiers=scoreByCategory(input,projectedCategory,metrics,consideration,percentTolerance,customScale);
+ const checks=gateBreakdown(input,gates,consideration,percentTolerance,customScale);
+ if(!tiers.some(t=>t.maximum>0))
   return {label:'Sin escala',status:'pending',score:null,details:'No hay indicadores ponderados',tiers,gates:checks};
  const eligible=tiers.find(t=>t.passed);
  const missingChecks=checks.filter(check=>check.passed===null);

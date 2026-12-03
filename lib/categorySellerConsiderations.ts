@@ -13,10 +13,12 @@ export type SellerConsideration = {
   updated_at: string;
 };
 
-export async function fetchSellerConsiderations(): Promise<SellerConsideration[]> {
-  const { data, error } = await supabase.from('category_seller_considerations')
-    .select('branch_key,seller_id,seller_name_snapshot,reason,metric_rules,gate_rules,updated_at')
-    .order('updated_at', { ascending: false });
+export async function fetchSellerConsiderations(branchKey?:string,sellerId?:number): Promise<SellerConsideration[]> {
+  let query = supabase.from('category_seller_considerations')
+    .select('branch_key,seller_id,seller_name_snapshot,reason,metric_rules,gate_rules,updated_at');
+  if(branchKey)query=query.eq('branch_key',branchKey);
+  if(sellerId!==undefined)query=query.eq('seller_id',sellerId);
+  const {data,error}=await query.order('updated_at',{ascending:false});
   if (error) throw error;
   return (data ?? []) as SellerConsideration[];
 }

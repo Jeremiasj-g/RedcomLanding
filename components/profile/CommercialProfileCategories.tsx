@@ -62,6 +62,7 @@ export default function CommercialProfileCategories({sellerName,fetchCategory}:{
    </div>
   </header>
   {message&&<div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{message}</div>}
+  {category?.customScale&&<div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700"><p className="font-medium">Cuadro de escalas personalizado</p><p className="mt-1 text-xs">{category.customScale.reason}</p></div>}
   {hasMonthlyRecognition(category?.consideration)&&<div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><p className="font-medium">Consideración mensual aplicada</p><p className="mt-1 text-xs">{category?.consideration?.reason}</p><p className="mt-1 text-xs text-amber-700">Los KPI originales se mantienen sin modificaciones.</p></div>}
   <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">
    <div className="flex flex-wrap items-center justify-between gap-3">
@@ -76,14 +77,14 @@ export default function CommercialProfileCategories({sellerName,fetchCategory}:{
    </div>
    {busy?<div className="mt-5 grid gap-3 lg:grid-cols-3">{[0,1,2].map(i=><div key={i} className="h-72 animate-pulse rounded-2xl bg-slate-100 motion-reduce:animate-none"/>)}</div>:
     category?.row?<div className="mt-5">
-     <SellerTierComparison input={category.input} projectedCategory={category.projection?.projected_category??null} metrics={category.metrics} gates={category.gates} consideration={category.consideration} percentTolerance={category.percentTolerance}/>
+     <SellerTierComparison input={category.input} projectedCategory={category.projection?.projected_category??null} metrics={category.metrics} gates={category.gates} consideration={category.consideration} customScale={category.customScale} percentTolerance={category.percentTolerance}/>
     </div>:<div className="mt-5 rounded-xl border border-dashed border-slate-200 px-4 py-12 text-center text-sm text-slate-500">
      No hay indicadores de Categorías V2 para este código durante {monthLabel(month)}.
     </div>}
   </div>
   {category?.row&&detailsOpen&&<SellerScoreDialog
    name={selectedName} branch={branch} input={category.input}
-   projectedCategory={category.projection?.projected_category??null} consideration={category.consideration}
+   projectedCategory={category.projection?.projected_category??null} consideration={category.consideration} customScale={category.customScale}
    reasonSummary={category.reasonSummary} row={category.row}
    elapsedDays={category.elapsedDays} month={month}
    metrics={category.metrics} gates={category.gates} percentTolerance={category.percentTolerance}
