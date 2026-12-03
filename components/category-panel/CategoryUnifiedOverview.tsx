@@ -131,6 +131,17 @@ export default function CategoryUnifiedOverview({rows,projections,month,availabl
   }
   return group;
  },[daily]);
+ const consideredDays=useMemo(()=>{
+  const datesBySeller=new Map<string,Set<string>>();
+  for(const day of daily){
+   if(day.seller_id===null||!day.reason?.trim()||!day.visit_date.startsWith(month+'-'))continue;
+   const branch=branches.find(b=>b.branch===day.branch&&(b.force==='all'||b.force===day.sales_force));
+   if(!branch)continue;
+   const key=branch.key+':'+day.seller_id;
+   const dates=datesBySeller.get(key)??new Set<string>();dates.add(day.visit_date);datesBySeller.set(key,dates);
+  }
+  return new Map([...datesBySeller].map(([key,dates])=>[key,dates.size]));
+ },[daily,month]);
  const byProjection=useMemo(()=>new Map(projections.map(p=>[p.branch_key+':'+p.seller_id,p])),[projections]);
  const sellers=useMemo(()=>personnel.filter(p=>p.role?.toUpperCase()==='VENDEDOR'),[personnel]);
  const filtered=useMemo(()=>rows.filter(r=>(!branchScope||r.branchKey===branchScope)&&(r.sellerName+' '+r.branchLabel+' '+r.sellerId+' '+r.sector).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es').includes(search.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es'))),[rows,search,branchScope]);
@@ -167,13 +178,13 @@ export default function CategoryUnifiedOverview({rows,projections,month,availabl
  };
  const compactColumns:FilterColumn<CategoryPanelRow>[]=useMemo(()=>[
   {key:'seller',label:'Vendedor',value:r=>r.sellerName},
-  {key:'sector',label:'Sector',value:r=>String(r.sector)},
   {key:'category',label:'Categoría alcanzada',value:r=>categoryForRow(r)},
+  {key:'consideredDays',label:'Días considerados',value:r=>loading?'—':String(consideredDays.get(r.branchKey+':'+r.sellerId)??0)},
   {key:'billing',label:'Facturación',value:r=>money.format(r.importeFinalFacturado)},
   {key:'visited',label:'PDVs visitados',value:r=>String(r.visitados)},
   {key:'hours',label:'Horario promedio',value:r=>{const avg=stats.get(r.branchKey+':'+r.sellerId);return loading?'Cargando…':avg?displayDuration(Math.round(avg.sum/avg.days)):'Sin datos';}},
   {key:'actions',label:'Detalle',value:()=>'Ver detalle'},
- ],[byProjection,stats,loading,scaleMetrics,scaleGates,scaleLoaded,counts.elapsed,percentTolerance,considerationMap,customScaleMap,refrigeratedScale]);
+ ],[byProjection,stats,consideredDays,loading,scaleMetrics,scaleGates,scaleLoaded,counts.elapsed,percentTolerance,considerationMap,customScaleMap,refrigeratedScale]);
  const summaryRows=filtered;
  const openSellerDetails=(row:CategoryPanelRow)=>{
   const key=row.branchKey+':'+row.sellerId;
@@ -293,11 +304,12 @@ export default function CategoryUnifiedOverview({rows,projections,month,availabl
       const projection=byProjection.get(key);
       const average=stats.get(key);
       const isExpanded=expandedSeller===key;
+      const daysConsidered=consideredDays.get(key)??0;
       return <>
        <tr key={key} className="border-t border-slate-100 text-slate-700 hover:bg-slate-50/70 max-lg:my-2 max-lg:grid max-lg:grid-cols-2 max-lg:gap-1 max-lg:rounded-xl max-lg:border max-lg:border-slate-200 max-lg:p-3">
         <td className="px-4 py-3 max-lg:col-span-2 max-lg:px-2"><div className="font-medium text-slate-950">{row.sellerName}</div><div className="text-[11px] text-slate-500">ID {row.sellerId} · {row.branchLabel}</div></td>
-        <td className="px-3 py-3 text-xs tabular-nums">{row.sector}</td>
-        <td className="px-3 py-3 text-xs font-medium text-slate-700">{categoryForRow(row)}</td>
+        <td className="px-3 py-3 text-xs font-medium text-slate-700"><span className="mb-1 block text-[10px] font-normal text-slate-400 lg:hidden">Categoría alcanzada</span>{categoryForRow(row)}</td>
+        <td className="px-3 py-3 text-right text-xs font-medium tabular-nums max-lg:text-left"><span className="mb-1 block text-[10px] font-normal text-slate-400 lg:hidden">Días considerados</span>{loading?'—':<span className={daysConsidered>0?'inline-flex rounded-md bg-amber-200/70 px-2 py-1 text-amber-950':'text-slate-500'}>{daysConsidered}</span>}</td>
         <td className="px-3 py-3 text-right text-xs tabular-nums whitespace-nowrap">{money.format(row.importeFinalFacturado)}</td>
         <td className="px-3 py-3 text-right text-xs tabular-nums">{fmt.format(row.visitados)}</td>
         <td className="px-3 py-3 text-right text-xs tabular-nums whitespace-nowrap">{loading?'Cargando…':average?displayDuration(Math.round(average.sum/average.days)):'Sin datos'}</td>
