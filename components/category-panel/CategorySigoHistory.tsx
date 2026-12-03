@@ -227,7 +227,7 @@ function parseReport(matrix:(string|number|boolean|null)[][],personnel:Person[])
  return {rows:[...result.values()].sort((a,b)=>b.visit_date.localeCompare(a.visit_date)||a.seller_name.localeCompare(b.seller_name,'es')),
   issues:[...issues.values()].sort((a,b)=>a.name.localeCompare(b.name,'es'))};
 }
-export default function CategorySigoHistory({branchScope,month:externalMonth,onMonthChange,onDataChanged}:{branchScope?:{branch:string;force:string;editorRole:string;editorName:string};month?:string;onMonthChange?:(month:string)=>void;onDataChanged?:()=>void}={}){
+export default function CategorySigoHistory({branchScope,month:externalMonth,onMonthChange,onDataChanged,globalSelection,onMonthLockChange}:{branchScope?:{branch:string;force:string;editorRole:string;editorName:string};month?:string;onMonthChange?:(month:string)=>void;onDataChanged?:()=>void;globalSelection?:{month:string;revision:number};onMonthLockChange?:(locked:boolean)=>void}={}){
  const [history,setHistory]=useState<Daily[]>([]);
  const historyCache=useRef(new Map<string,Daily[]>());
  const activeTeamId=useRef('masivos');
@@ -253,10 +253,13 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
  const [omittedIssues,setOmittedIssues]=useState<ImportIssue[]>([]);
  const [duplicateScopes,setDuplicateScopes]=useState<{visit_date:string;branch:string;sales_force:string}[]>([]);
  const [confirmReplace,setConfirmReplace]=useState(false);
- const [localMonth,setLocalMonth]=useState(currentMonth);
+ const [localMonth,setLocalMonth]=useState(()=>globalSelection?.month||currentMonth());
  const selectedMonth=externalMonth||localMonth;
  const setSelectedMonth=(next:string)=>{setLocalMonth(next);onMonthChange?.(next);};
  const [averageMonth,setAverageMonth]=useState('');
+ const appliedGlobal=useRef<number|null>(null);
+ useEffect(()=>{onMonthLockChange?.(Boolean(busy||savingCorrection||preview||files.length));return()=>onMonthLockChange?.(false);},[busy,savingCorrection,preview,files.length,onMonthLockChange]);
+ useEffect(()=>{if(!globalSelection?.month||appliedGlobal.current===globalSelection.revision||busy||savingCorrection||preview||files.length)return;appliedGlobal.current=globalSelection.revision;setLocalMonth(globalSelection.month);setAverageMonth('');for(const [id,state] of savedTeams.current)savedTeams.current.set(id,{...state,month:globalSelection.month,averageMonth:''});},[globalSelection?.month,globalSelection?.revision,busy,savingCorrection,preview,files.length]);
  const [view,setView]=useState<'daily'|'averages'>('daily');
  const [averageFilters,setAverageFilters]=useState<Record<string,string[]>>({});
  const [averageFilterColumn,setAverageFilterColumn]=useState<string|null>(null);
@@ -796,7 +799,7 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
   <div ref={dailyScroll} onScroll={e=>{lastScroll.current.dailyTop=e.currentTarget.scrollTop;lastScroll.current.dailyLeft=e.currentTarget.scrollLeft;}} className="h-[min(78dvh,960px)] min-h-[520px] overflow-y-auto overflow-x-auto overscroll-contain border-t border-t-slate-200"><table className="w-full min-w-[1080px] table-fixed text-left text-[11px] xl:min-w-0">
    <colgroup>{[5,7,9,5,10,6,6,7,6,9,9,10,11].map((width,index)=><col key={columns[index].key} style={{width:width+'%'}}/>)}</colgroup>
     <thead className="sticky top-0 z-20 bg-[#f5f7fa] text-[10px] text-slate-500 shadow-[0_1px_0_#cbd5e1]"><tr>{columns.map(col=><th key={col.key} scope="col" aria-sort={sortColumn===col.key?(sortDirection==='asc'?'ascending':'descending'):'none'} className={"min-w-0 break-words px-1 py-2 font-medium "+(col.key==='correctStart'||col.key==='supervisor'?'border-l-2 border-l-slate-300 ':'')}><button type="button" onClick={event=>openFilter(col.key,event.currentTarget)} className={'flex w-full min-w-0 items-center justify-between gap-1 rounded-md px-0.5 py-1 text-left hover:bg-slate-200 '+(columnFilters[col.key]?.length?'text-blue-600':'')}><span className="min-w-0 break-words">{col.label}</span><ChevronDown className="h-3 w-3 shrink-0"/></button></th>)}</tr></thead>
-   <tbody>{loading?Array.from({length:10},(_,index)=><tr key={'skeleton-'+index} className={index%2?'bg-slate-50':'bg-white'}>{columns.map(column=><td key={column.key} className="px-1.5 py-2.5"><div className="h-6 w-full min-w-[40px] rounded bg-slate-100 animate-pulse motion-reduce:animate-none"/></td>)}</tr>):visibleRows.map((item,i)=><tr key={item.visit_date+'|'+item.seller_name} className={(i>0&&item.visit_date!==shown[i-1].visit_date?'border-t-[3px] border-t-slate-400 ':'border-t border-t-slate-100 ')+(i%2?'bg-slate-50/40':'bg-white')}>
+   <tbody>{loading?Array.from({length:10},(_,index)=><tr key={'skeleton-'+index} className={index%2?'bg-slate-50':'bg-white'}>{columns.map(column=><td key={column.key} className="px-1.5 py-2.5"><div className="h-6 w-full min-w-[40px] rounded bg-slate-100 animate-pulse motion-reduce:animate-none"/></td>)}</tr>):visibleRows.map((item,i)=><tr key={item.visit_date+'|'+item.seller_name} className={(i>0&&item.visit_date!==shown[i-1].visit_date?'border-t-[3px] border-t-slate-400 ':'border-t border-t-slate-100 ')+(item.reason?.trim()?'bg-amber-50 hover:bg-amber-100/70':i%2?'bg-slate-50/40':'bg-white')}>
     <td className="break-words px-1.5 py-2.5 font-medium capitalize text-slate-600">{new Intl.DateTimeFormat('es-AR',{month:'long',timeZone:'UTC'}).format(new Date(item.visit_date+'T12:00:00Z'))}</td>
     <td className="whitespace-nowrap px-1.5 py-2.5 font-medium tabular-nums text-slate-600">{displayDate(item.visit_date)}</td>
     <td className="break-words border-l-2 border-l-slate-300 px-1.5 py-2.5 text-slate-700">{sellerDetails.get(norm(item.seller_name))?.supervisor??'—'}</td>

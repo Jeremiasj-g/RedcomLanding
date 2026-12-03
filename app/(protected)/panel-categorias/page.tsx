@@ -123,6 +123,10 @@ export default function CategoryPanelPage() {
   const [savedRows, setSavedRows] = useState<CategoryPanelRow[]>([]);
   const [availableMonths,setAvailableMonths]=useState<CategoryPanelMonthInfo[]>([]);
   const [selectedMonth,setSelectedMonth]=useState('');
+  const [sigoMonthLocked,setSigoMonthLocked]=useState(false);
+  const [globalSelection,setGlobalSelection]=useState<{month:string;revision:number}>({month:'',revision:0});
+  const globalMonth=globalSelection.month||selectedMonth;
+  useEffect(()=>{if(selectedMonth)setGlobalSelection(old=>old.month?old:{...old,month:selectedMonth});},[selectedMonth]);
   const [monthlyRows,setMonthlyRows]=useState<CategoryPanelRow[]>([]);
   const rowsCache=useRef(new Map<string,CategoryPanelRow[]>());
   const projectionsCache=useRef(new Map<string,KpiProjection[]>());
@@ -232,7 +236,7 @@ export default function CategoryPanelPage() {
   const onCustomSaved=useCallback(()=>setCustomRevision(v=>v+1),[]);
   const onMonthlySaved=useCallback((month:string)=>setMonthlyRevision(v=>({month,version:v.version+1})),[]);
   const onSigoSaved=useCallback(()=>setSigoRevision(v=>v+1),[]);
-  const [pendingLeave,setPendingLeave]=useState<{kind:'tab';value:typeof activeTab}|{kind:'month';value:string}|null>(null);
+  const [pendingLeave,setPendingLeave]=useState<{kind:'tab';value:typeof activeTab}|{kind:'month'|'globalMonth';value:string}|null>(null);
   const [dirtyTabs,setDirtyTabs]=useState<Partial<Record<typeof activeTab,boolean>>>({});
   const dirtyCallbacks=useMemo(()=>Object.fromEntries((['scales','considerations','colors'] as const).map(tab=>[tab,(dirty:boolean)=>setDirtyTabs(old=>old[tab]===dirty?old:{...old,[tab]:dirty})])) as Record<'scales'|'considerations'|'colors',(dirty:boolean)=>void>,[]);
   const monthlyDirty=Boolean(dirtyTabs[activeTab]);
@@ -247,11 +251,19 @@ export default function CategoryPanelPage() {
     if(unsavedImport){setPendingLeave({kind:'month',value:month});return;}
     setSelectedMonth(month);
   };
+  const applyGlobalMonth=(month:string)=>{setSelectedMonth(month);setGlobalSelection(old=>({month,revision:old.revision+1}));};
+  const requestGlobalMonth=(month:string)=>{
+    if(sigoMonthLocked){notify.warning('Guardá o descartá la importación de Horarios SIGO antes de cambiar el mes general.');return;}
+    if(month>new Date().getFullYear()+'-'+String(new Date().getMonth()+1).padStart(2,'0')){notify.warning('Seleccioná un mes actual o anterior.');return;}
+    if(unsavedImport){setPendingLeave({kind:'globalMonth',value:month});return;}
+    applyGlobalMonth(month);
+  };
   const discardImportAndContinue=()=>{
     if(!pendingLeave)return;
     setKpiDraft(null);setPreview(null);setPivotFile(null);setTmpFile(null);if(monthlyDirty){setResetKeys(old=>({...old,[activeTab]:(old[activeTab]??0)+1}));setDirtyTabs(old=>({...old,[activeTab]:false}));}
     setConfirmSaveOpen(false);setInputVersion(version=>version+1);
     if(pendingLeave.kind==='tab')visitTab(pendingLeave.value);
+    else if(pendingLeave.kind==='globalMonth')applyGlobalMonth(pendingLeave.value);
     else setSelectedMonth(pendingLeave.value);
     setPendingLeave(null);
   };
@@ -509,11 +521,11 @@ export default function CategoryPanelPage() {
               </div>
 
               <div className="grid min-w-0 gap-0 border-y border-slate-200 sm:grid-cols-3 sm:divide-x sm:divide-slate-200 xl:min-w-[600px]">
-                <HeroStat
-                  label="Datos guardados"
-                  value={loadingSaved ? '—' : integerFormatter.format(savedState.rowCount)}
-                  detail="vendedores actuales"
-                />
+                <div className="flex min-w-0 flex-col justify-center gap-2 px-4 py-4">
+                  <span className="text-xs font-medium text-slate-500">Mes general</span>
+                  <CategoryMonthPicker label="Mes general del panel" value={globalMonth} onChange={requestGlobalMonth} minMonth="2026-10" disabled={saving||importingKpi||Boolean(savingInlineKey)||sigoMonthLocked} className="w-full"/>
+                  <span className="text-[11px] text-slate-500">{loadingMonthly?'Cargando KPIs…':selectedMonth===globalMonth?integerFormatter.format(monthlyRows.length)+' vendedores del mes':'Aplicar a todas las vistas mensuales'}</span>
+                </div>
                 <HeroStat
                   label="Última actualización"
                   value={
@@ -586,7 +598,7 @@ export default function CategoryPanelPage() {
             </div>}
           </div>}
           {visited.has('sigo')&&<div hidden={activeTab!=='sigo'} aria-hidden={activeTab!=='sigo'}>
-            <CategorySigoHistory onDataChanged={onSigoSaved}/>
+            <CategorySigoHistory onMonthLockChange={setSigoMonthLocked} onDataChanged={onSigoSaved} globalSelection={{month:globalMonth,revision:globalSelection.revision}}/>
           </div>}
           {visited.has('colors')&&<div hidden={activeTab!=='colors'}><CategoryColorsTab key={resetKeys.colors??0} onDirtyChange={dirtyCallbacks.colors}/></div>}
           {visited.has('personnel')&&<div hidden={activeTab!=='personnel'}><CommercialPersonnel/></div>}
@@ -843,7 +855,7 @@ export default function CategoryPanelPage() {
             ) : null}
           </section>
           </div>
-          {visited.has('considerations')&&<div hidden={activeTab!=='considerations'}><CategoryConsiderationsTab key={resetKeys.considerations??0} month={selectedMonth} onDirtyChange={dirtyCallbacks.considerations} scaleRevision={scaleRevision} sellerRevision={sellerRevision} onCustomSaved={onCustomSaved} onMonthlySaved={onMonthlySaved}/></div>}
+          {visited.has('considerations')&&<div hidden={activeTab!=='considerations'}><CategoryConsiderationsTab key={resetKeys.considerations??0} month={globalMonth} globalSelection={{month:globalMonth,revision:globalSelection.revision}} onDirtyChange={dirtyCallbacks.considerations} scaleRevision={scaleRevision} sellerRevision={sellerRevision} onCustomSaved={onCustomSaved} onMonthlySaved={onMonthlySaved}/></div>}
           {visited.has('scales')&&<div hidden={activeTab!=='scales'}><CategoryScaleTab key={resetKeys.scales??0} onDirtyChange={dirtyCallbacks.scales} onSaved={onScaleSaved}/></div>}
         </div>
       </main>
@@ -1418,7 +1430,7 @@ function PanelTab({
   );
 }
 
-function CategoryConsiderationsTab({month,onDirtyChange,scaleRevision,sellerRevision,onCustomSaved,onMonthlySaved}:{month:string;onDirtyChange:(dirty:boolean)=>void;scaleRevision:number;sellerRevision:number;onCustomSaved:()=>void;onMonthlySaved:(month:string)=>void}) {
+function CategoryConsiderationsTab({month,globalSelection,onDirtyChange,scaleRevision,sellerRevision,onCustomSaved,onMonthlySaved}:{month:string;globalSelection:{month:string;revision:number};onDirtyChange:(dirty:boolean)=>void;scaleRevision:number;sellerRevision:number;onCustomSaved:()=>void;onMonthlySaved:(month:string)=>void}) {
  const [kind,setKind]=useState<'permanent'|'monthly'>('permanent');
  const [scaleKey,setScaleKey]=useState<CategoryScaleKey>('general');
  const [configs,setConfigs]=useState<Record<CategoryScaleKey,{metrics:CategoryScaleMetric[];gates:CategoryScaleGate[]}>|null>(null);
@@ -1447,7 +1459,7 @@ function CategoryConsiderationsTab({month,onDirtyChange,scaleRevision,sellerRevi
   {kind==='permanent'&&<div className="max-w-xs"><RedcomSelect aria-label="Escala de las consideraciones permanentes" value={scaleKey} onValueChange={value=>request({kind,scale:value as CategoryScaleKey})} accent="neutral" options={[{value:'general',label:'Escala general'},{value:'refrigerados',label:'Refrigerados'}]}/></div>}
   {error?<div role="alert" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-rose-600">{error}<button type="button" onClick={()=>setAttempt(a=>a+1)} className="ml-3 rounded-lg border px-3 py-2 text-slate-700">Reintentar</button></div>:!config?<div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5"><div className="h-6 w-52 animate-pulse rounded bg-slate-100 motion-reduce:animate-none"/><div className="h-11 animate-pulse rounded-xl bg-slate-100 motion-reduce:animate-none"/><div className="h-24 animate-pulse rounded-xl bg-slate-100 motion-reduce:animate-none"/></div>:null}
   {configs&&visitedKinds.has('permanent')&&<div hidden={kind!=='permanent'}><SellerConsiderations key={kindKeys.permanent} metrics={configs[scaleKey].metrics} gates={configs[scaleKey].gates} branchScope={scaleKey==='refrigerados'?'corrientes_refrigerados':'general'} onDirtyChange={setPermanentDirty} onSaved={onCustomSaved} sellerRevision={sellerRevision}/></div>}
-  {configs&&visitedKinds.has('monthly')&&<div hidden={kind!=='monthly'}><CategoryMonthlyConsiderations key={kindKeys.monthly} month={month} metrics={configs.general.metrics} gates={configs.general.gates} scaleKey='general' otherConfig={configs.refrigerados} onDirtyChange={setMonthlyDirty} onSaved={onMonthlySaved}/></div>}
+  {configs&&visitedKinds.has('monthly')&&<div hidden={kind!=='monthly'}><CategoryMonthlyConsiderations key={kindKeys.monthly} month={month} globalSelection={globalSelection} metrics={configs.general.metrics} gates={configs.general.gates} scaleKey='general' otherConfig={configs.refrigerados} onDirtyChange={setMonthlyDirty} onSaved={onMonthlySaved}/></div>}
   <AlertDialog open={pending!==null} onOpenChange={open=>{if(!open)setPending(null);}}><AlertDialogContent className="rounded-2xl bg-white"><AlertDialogHeader><AlertDialogTitle>Cambios sin guardar</AlertDialogTitle><AlertDialogDescription>Se descartarán los cambios de la consideración actual.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Seguir editando</AlertDialogCancel><AlertDialogAction onClick={()=>{if(pending)apply(pending);setPending(null);}}>Salir sin guardar</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
  </div>;
 }

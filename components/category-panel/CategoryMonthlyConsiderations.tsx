@@ -19,8 +19,8 @@ const branches=[
 type Choice={key:string;label:string;person:CommercialPerson};
 const levels=[{value:'none',label:'Sin consideración'},{value:'junior',label:'Reconocer Junior'},{value:'semi',label:'Reconocer Semi Senior'},{value:'senior',label:'Reconocer Senior'}];
 export default function CategoryMonthlyConsiderations({
- month,metrics,gates,scaleKey='general',onDirtyChange,onSaved,otherConfig
-}:{month:string;metrics:CategoryScaleMetric[];gates:CategoryScaleGate[];scaleKey?:CategoryScaleKey;onDirtyChange?:(dirty:boolean)=>void;onSaved?:(month:string)=>void;otherConfig?:{metrics:CategoryScaleMetric[];gates:CategoryScaleGate[]}}){
+ month,metrics,gates,scaleKey='general',onDirtyChange,onSaved,otherConfig,globalSelection
+}:{month:string;metrics:CategoryScaleMetric[];gates:CategoryScaleGate[];scaleKey?:CategoryScaleKey;onDirtyChange?:(dirty:boolean)=>void;onSaved?:(month:string)=>void;otherConfig?:{metrics:CategoryScaleMetric[];gates:CategoryScaleGate[]};globalSelection?:{month:string;revision:number}}){
  const [selectedMonth,setSelectedMonth]=useState(()=>month||new Date().getFullYear()+'-'+String(new Date().getMonth()+1).padStart(2,'0'));
  const [otherScale,setOtherScale]=useState<{metrics:CategoryScaleMetric[];gates:CategoryScaleGate[]}|null>(null);
  const [scaleError,setScaleError]=useState('');
@@ -92,6 +92,8 @@ export default function CategoryMonthlyConsiderations({
  const current=serialize(metricLevels,gateExemptions,reason);
  const batch=selectedKeys.length>1||batchRetry;
  const dirty=Boolean(selectedKeys.length&&current!==baseline);
+ const appliedGlobal=useRef<number|null>(null);
+ useEffect(()=>{if(!globalSelection?.month||appliedGlobal.current===globalSelection.revision||saving||revoking||dirty)return;appliedGlobal.current=globalSelection.revision;setSelectedMonth(globalSelection.month);},[globalSelection?.month,globalSelection?.revision,saving,revoking,dirty]);
  useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
  useEffect(()=>{if(!dirty)return;const unload=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',unload);return()=>window.removeEventListener('beforeunload',unload);},[dirty]);
  useEffect(()=>{
