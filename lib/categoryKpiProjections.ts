@@ -3,25 +3,7 @@ import {readFirstWorksheet} from '@/lib/categoryPanelExcel';
 import type {CommercialPerson} from '@/lib/commercialPersonnelMaster';
 export type KpiProjection={branch_key:string;seller_id:number;projected_category:string|null;pop_percentage:number|null;exhibition_percentage:number|null;coverage_percentage:number|null;volume_percentage:number|null};
 const branches:[CategoryPanelBranchKey,string][]=[['corrientes_masivos','Corrientes'],['corrientes_refrigerados','Refrigerados'],['chaco','Chaco'],['misiones','Misiones'],['obera','Oberá']];
-const escapeXml=(s:unknown)=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
-const col=(n:number)=>{let s='';for(let i=n+1;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;};
-const crc32=(data:Uint8Array)=>{let v=-1;for(const b of data){v^=b;for(let i=0;i<8;i++)v=(v>>>1)^((v&1)?0xedb88320:0);}return (v^-1)>>>0;};
-function zip(files:{name:string;data:string}[]):Blob{
- const encoder=new TextEncoder();const locals:Uint8Array[]=[],central:Uint8Array[]=[];let offset=0;
- const u16=(v:DataView,p:number,x:number)=>v.setUint16(p,x,true);
- const u32=(v:DataView,p:number,x:number)=>v.setUint32(p,x,true);
- for(const f of files){
-  const name=encoder.encode(f.name),data=encoder.encode(f.data),crc=crc32(data);
-  const head=new Uint8Array(30+name.length),h=new DataView(head.buffer);u32(h,0,0x04034b50);u16(h,4,20);u16(h,8,0);u32(h,14,crc);u32(h,18,data.length);u32(h,22,data.length);u16(h,26,name.length);head.set(name,30);
-  locals.push(head,data);
-  const cd=new Uint8Array(46+name.length),c=new DataView(cd.buffer);u32(c,0,0x02014b50);u16(c,4,20);u16(c,6,20);u32(c,16,crc);u32(c,20,data.length);u32(c,24,data.length);u16(c,28,name.length);u32(c,42,offset);cd.set(name,46);central.push(cd);
-  offset+=head.length+data.length;
- }
- const centralSize=central.reduce((n,c)=>n+c.length,0),end=new Uint8Array(22),e=new DataView(end.buffer);
- u32(e,0,0x06054b50);u16(e,8,files.length);u16(e,10,files.length);u32(e,12,centralSize);u32(e,16,offset);
- return new Blob([...locals,...central,end] as BlobPart[],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
-}
-
+import {escapeXml,col,zip} from '@/lib/xlsxWriter';
 type KpiTemplateSeller=Pick<CategoryPanelRow,'branchKey'|'sellerId'|'sellerName'>;
 const normalized=(value:string)=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toUpperCase();
 function sellerBranch(person:CommercialPerson):CategoryPanelBranchKey|null{

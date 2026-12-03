@@ -1,8 +1,9 @@
 'use client';
 
 import {useCallback,useDeferredValue,useEffect,useMemo,useRef,useState} from 'react';
-import {CalendarDays,ChevronDown,FileSpreadsheet,Filter,Loader2,Save,Search,Upload,X} from 'lucide-react';
+import {CalendarDays,ChevronDown,Download,FileSpreadsheet,Filter,Loader2,Save,Search,Upload,X} from 'lucide-react';
 import {readFirstWorksheet} from '@/lib/categoryPanelExcel';
+import {exportSigoMonthlyAverages} from '@/lib/exportSigoMonthlyAverages';
 import {SIGO_REASONS} from '@/lib/categorySigoReasons';
 import {RedcomSelect} from '@/components/ui/redcom-select';
 import CategoryMonthPicker from '@/components/category-panel/CategoryMonthPicker';
@@ -651,21 +652,22 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
    const matching=scopedData.filter(item=>item.visit_date.slice(0,7)===effectiveMonth&&item.seller_id===person.id&&norm(item.seller_name)===norm(person.name)&&item.sales_force===person.force);
    const durations=matching.filter(item=>!item.reason).map(item=>durationSeconds(effectiveStart(item),effectiveEnd(item))).filter((seconds):seconds is number=>seconds!==null);
    const supervisor=personnel.find(p=>norm(p.role)==='SUPERVISOR'&&norm(p.branch)===norm(person.branch)&&norm(p.name)===norm(person.superior))?.name??'—';
-   return {seller:person.name,id:person.id,supervisor,days:durations.length,daysToConsider:new Set(matching.filter(item=>Boolean(item.reason?.trim())).map(item=>item.visit_date)).size,seconds:durations.reduce((sum,seconds)=>sum+seconds,0)};
-  }).filter(item=>item.days>0||item.daysToConsider>0).sort((a,b)=>a.seller.localeCompare(b.seller,'es'));
+   return {seller:person.name,id:person.id,supervisor,days:durations.length,daysToConsider:new Set(matching.filter(item=>Boolean(item.reason?.trim())).map(item=>item.visit_date)).size,seconds:durations.reduce((sum,seconds)=>sum+seconds,0),unvisited:matching.reduce((sum,item)=>sum+(item.unvisited_clients??0),0)};
+  }).filter(item=>item.days>0||item.daysToConsider>0||item.unvisited>0).sort((a,b)=>a.seller.localeCompare(b.seller,'es'));
  },[scopedData,effectiveMonth,personnel,selectedBranch,selectedForce]);
- const averageColumns=[{key:'id',label:'Cod vendedor'},{key:'supervisor',label:'Supervisor'},{key:'seller',label:'Vendedor'},{key:'average',label:'Hora promedio'},{key:'daysToConsider',label:'Días a considerar'}];
+ const averageColumns=[{key:'id',label:'Cod vendedor'},{key:'supervisor',label:'Supervisor'},{key:'seller',label:'Vendedor'},{key:'average',label:'Hora promedio'},{key:'daysToConsider',label:'Días a considerar'},{key:'unvisited',label:'PDV sin visitar'}];
  const averageValue=(item:(typeof monthlyAverages)[number],key:string):string=>{
   if(key==='id')return String(item.id);
   if(key==='supervisor')return item.supervisor;
   if(key==='seller')return item.seller;
   if(key==='daysToConsider')return String(item.daysToConsider);
+  if(key==='unvisited')return String(item.unvisited);
   return item.days?formatDuration(Math.round(item.seconds/item.days)):'—';
  };
  const filteredAverages=monthlyAverages.filter(item=>averageColumns.every(col=>!averageFilters[col.key]?.length||averageFilters[col.key].includes(averageValue(item,col.key)))).sort((a,b)=>{
   if(averageSort){
    const left=averageValue(a,averageSort.key),right=averageValue(b,averageSort.key);
-   const diff=averageSort.key==='daysToConsider'?a.daysToConsider-b.daysToConsider:left.localeCompare(right,'es',{numeric:true});
+   const diff=averageSort.key==='daysToConsider'?a.daysToConsider-b.daysToConsider:averageSort.key==='unvisited'?a.unvisited-b.unvisited:left.localeCompare(right,'es',{numeric:true});
    if(diff)return averageSort.direction==='asc'?diff:-diff;
   }
   return a.seller.localeCompare(b.seller,'es');
@@ -823,9 +825,9 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
       <h3 className="mt-1 text-lg font-semibold tracking-tight text-slate-900">Promedio de horarios por vendedor</h3>
       <p className="mt-1 text-[11px] text-slate-500">Promedio de Horario ruta en los días con inicio y fin registrados. Los días sin horario válido no se incluyen.</p>
      </div>
-     <label className="text-[11px] font-semibold text-slate-600">Mes
+     <div className="flex flex-wrap items-end gap-3"><button type="button" disabled={loading||busy||Boolean(preview)||!filteredAverages.length} onClick={()=>{try{exportSigoMonthlyAverages(filteredAverages,effectiveMonth,selectedBranch,selectedForce);}catch(error){notify.error(errorMessage(error,'No se pudo exportar el Excel.'));}}} className="inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-200 bg-white px-3 text-xs font-medium text-emerald-700 transition-colors duration-200 hover:bg-emerald-50 disabled:opacity-40"><Download className="h-4 w-4"/>Exportar Excel</button><label className="text-[11px] font-semibold text-slate-600">Mes
       <RedcomSelect accent="neutral" aria-label="Mes de promedios" value={effectiveMonth} onValueChange={value=>{setAverageMonth(value);if(branchScope)setSelectedMonth(value);}} disabled={!months.length} options={months.map(month=>({value:month,label:monthLabel(month)}))} placeholder="Sin meses cargados" className="mt-1.5 h-10 min-w-[200px] rounded-xl text-xs"/>
-     </label>
+     </label></div>
     </div>
     {Object.values(averageFilters).some(values=>values.length>0)&&<div className="flex items-center justify-between border-b border-blue-100 bg-blue-50 px-5 py-2 text-[11px] text-blue-700">
      <span>Filtros activos · {filteredAverages.length} vendedores</span><button type="button" onClick={()=>{setAverageFilters({});setAverageFilterColumn(null);}} className="font-semibold hover:underline">Limpiar todos</button>
@@ -853,6 +855,7 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
        <td className="px-2.5 py-2.5 font-semibold text-slate-900">{item.seller}</td>
        <td className="px-2.5 py-2.5"><span className={'inline-flex rounded-lg px-2.5 py-1 font-semibold tabular-nums '+(item.days?item.seconds/item.days<5*3600?'bg-red-100 text-red-700':item.seconds/item.days<5*3600+20*60?'bg-amber-100 text-amber-800':'bg-emerald-100 text-emerald-700':'bg-slate-100 text-slate-500')}>{item.days?formatDuration(Math.round(item.seconds/item.days)):'—'}</span></td>
        <td className="px-2.5 py-2.5 text-right font-medium tabular-nums"><span className={item.daysToConsider>0?'inline-flex rounded-md bg-amber-200/70 px-2 py-1 text-amber-950':'text-slate-500'}>{item.daysToConsider}</span></td>
+       <td className="px-2.5 py-2.5 text-right font-medium tabular-nums"><span className={'inline-flex rounded-md px-2 py-1 '+(item.unvisited>0?'bg-amber-100 text-amber-800':'bg-emerald-50 text-emerald-700')}>{item.unvisited.toLocaleString('es-AR')}</span></td>
       </tr>)}</tbody>
      </table>
      {!filteredAverages.length&&<p className="px-6 py-12 text-center text-xs text-slate-400">No hay vendedores para mostrar con los filtros actuales.</p>}
