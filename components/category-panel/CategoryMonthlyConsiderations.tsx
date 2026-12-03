@@ -1,9 +1,9 @@
 'use client';
 import {useEffect,useMemo,useState} from 'react';
-import {CheckCircle2,Save,ShieldCheck} from 'lucide-react';
+import {CheckCircle2,Save,ShieldCheck,Trash2,History,Pencil} from 'lucide-react';
 import CategoryMonthPicker from '@/components/category-panel/CategoryMonthPicker';
 import {getActivePersonnelPeople,type CommercialPerson} from '@/lib/commercialPersonnelMaster';
-import {fetchMonthlyConsiderations,saveMonthlyConsideration,hasMonthlyRecognition,type MonthlyConsideration,type MonthlyLevel} from '@/lib/categoryMonthlyConsiderations';
+import {fetchMonthlyConsiderations,saveMonthlyConsideration,hasMonthlyRecognition,fetchMonthlyConsiderationHistory,revokeMonthlyConsideration,type MonthlyConsiderationAudit,type MonthlyConsideration,type MonthlyLevel} from '@/lib/categoryMonthlyConsiderations';
 import {fetchCategoryScaleConfig,type CategoryScaleMetric,type CategoryScaleGate,type CategoryScaleKey} from '@/lib/categoryScale';
 import {RedcomSearchableSelect,RedcomSelect} from '@/components/ui/redcom-select';
 import {errorMessage,notify} from '@/lib/notifications';
@@ -40,6 +40,19 @@ export default function CategoryMonthlyConsiderations({
  const [batchRetry,setBatchRetry]=useState(false);
  const [loadFailed,setLoadFailed]=useState(false);
  const [search,setSearch]=useState('');
+ const [historyMode,setHistoryMode]=useState<'active'|'audit'>('active');
+ const [historyBranch,setHistoryBranch]=useState('all');
+ const [historySeller,setHistorySeller]=useState('');
+ const [historyPage,setHistoryPage]=useState(0);
+ const [audit,setAudit]=useState<MonthlyConsiderationAudit[]>([]);
+ const [auditTotal,setAuditTotal]=useState(0);
+ const [auditLoading,setAuditLoading]=useState(false);
+ const [auditError,setAuditError]=useState('');
+ const [auditRefresh,setAuditRefresh]=useState(0);
+ const [revoke,setRevoke]=useState<MonthlyConsideration|null>(null);
+ const [revokeReason,setRevokeReason]=useState('');
+ const [revoking,setRevoking]=useState(false);
+ const [expandedAudit,setExpandedAudit]=useState<number|null>(null);
  const [metricLevels,setMetricLevels]=useState<Record<string,MonthlyLevel>>({});
  const [gateExemptions,setGateExemptions]=useState<Partial<Record<'route'|'effectiveness',boolean>>>({});
  const [reason,setReason]=useState('');
@@ -56,6 +69,15 @@ export default function CategoryMonthlyConsiderations({
   return branch?[{key:branch.key+':'+person.id,label:branch.label+' · '+person.id+' · '+person.name,person}]:[];
  }),[people]);
  const filtered=useMemo(()=>choices.filter(c=>c.label.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es'))),[choices,search]);
+ const historySellerId=historySeller.trim()&&/^\d+$/.test(historySeller.trim())?Number(historySeller.trim()):undefined;
+ const activeHistory=useMemo(()=>records.filter(r=>hasMonthlyRecognition(r)&&(historyBranch==='all'||r.branch_key===historyBranch)&&(historySellerId===undefined||r.seller_id===historySellerId)).sort((a,b)=>b.updated_at.localeCompare(a.updated_at)),[records,historyBranch,historySellerId]);
+ useEffect(()=>{setHistoryPage(0);setExpandedAudit(null);},[selectedMonth,historyBranch,historySeller,historyMode]);
+ useEffect(()=>{
+  if(historyMode!=='audit')return;
+  let live=true;setAuditLoading(true);setAuditError('');setAudit([]);
+  void fetchMonthlyConsiderationHistory(selectedMonth,historyPage,{branch:historyBranch==='all'?undefined:historyBranch,sellerId:historySellerId}).then(result=>{if(live){setAudit(result.rows);setAuditTotal(result.total);}}).catch(e=>{if(live)setAuditError(errorMessage(e,'No se pudo cargar el historial.'));}).finally(()=>{if(live)setAuditLoading(false);});
+  return()=>{live=false;};
+ },[historyMode,selectedMonth,historyPage,historyBranch,historySellerId,auditRefresh]);
  const record=records.find(r=>r.branch_key+':'+r.seller_id===selected);
  const serialize=(levels:Record<string,MonthlyLevel>,gates:Partial<Record<'route'|'effectiveness',boolean>>,note:string)=>
   JSON.stringify([Object.entries(levels).sort(([a],[b])=>a.localeCompare(b)),Boolean(gates.route),Boolean(gates.effectiveness),note]);
@@ -87,12 +109,12 @@ export default function CategoryMonthlyConsiderations({
   setBaseline(serialize({}, {}, ''));
  }
  function selectSellers(keys:string[]){
-  if(saving)return;
+  if(saving||revoking)return;
   if(dirty){setPendingChange({kind:'seller',value:keys[0]??'',keys});return;}
   openSelection(keys);
  }
  function requestMonth(next:string){
-  if(next===selectedMonth)return;
+  if(next===selectedMonth||revoking)return;
   const now=new Date();
   const currentMonth=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
   if(next>currentMonth){notify.warning('No se pueden registrar consideraciones para meses futuros.');return;}
@@ -109,7 +131,7 @@ export default function CategoryMonthlyConsiderations({
 
  const configured=Object.keys(metricLevels).length>0||Object.values(gateExemptions).some(Boolean);
  const validReason=reason.trim().length>=10&&reason.trim().length<=500;
- const canSave=Boolean(selectedChoice)&&scaleReady&&dirty&&!saving&&!loading&&!loadFailed&&validReason&&(configured||(!batch&&Boolean(record)));
+ const canSave=Boolean(selectedChoice)&&scaleReady&&dirty&&!saving&&!revoking&&!loading&&!loadFailed&&validReason&&(configured||(!batch&&Boolean(record)));
  const saveHint=loadFailed?'No se pudieron cargar las consideraciones. Volvé a seleccionar el mes o recargá la página.':!scaleReady?'Cargando el cuadro correspondiente a la sucursal…':!dirty?'No hay cambios para guardar.':!configured&&(batch||!record)?'Seleccioná al menos un indicador o condición.':!validReason?'Escribí un motivo de al menos 10 caracteres.':'';
  async function save(){
   if(!selectedChoice||!canSave)return;
@@ -124,12 +146,13 @@ export default function CategoryMonthlyConsiderations({
      const saved=await saveMonthlyConsideration({
       branchKey,month:selectedMonth,sellerId:Number(sellerId),
       metricLevels:batch?{...(previous?.metric_levels??{}),...metricLevels}:metricLevels,
-      gateExemptions:batch?{...(previous?.gate_exemptions??{}),...Object.fromEntries(Object.entries(gateExemptions).filter(([,enabled])=>enabled))}:gateExemptions,
+      gateExemptions:batch?{...(previous?.gate_exemptions??{}),...Object.fromEntries(Object.entries(gateExemptions).filter(([,enabled])=>enabled))}:Object.fromEntries(Object.entries(gateExemptions).filter(([,enabled])=>enabled)),
       reason:reason.trim(),expectedRevision:previous?.revision??0
      });
      successes.push(saved);
     }catch(e){failures.push(key);notify.error((choices.find(c=>c.key===key)?.label??key)+': '+errorMessage(e,'No se pudo guardar.'));}
    }
+   if(successes.length)setAuditRefresh(v=>v+1);
    setRecords(current=>[...current.filter(r=>!successes.some(saved=>saved.branch_key===r.branch_key&&saved.seller_id===r.seller_id)),...successes]);
    if(failures.length){
     if(batch&&successes.length){setBatchRetry(true);setSelectedKeys(failures);setSelected(failures[0]);}
@@ -142,13 +165,23 @@ export default function CategoryMonthlyConsiderations({
   }finally{setSaving(false);}
  }
 
+ const sellerLabel=(r:{branch_key:string;seller_id:number})=>choices.find(c=>c.key===r.branch_key+':'+r.seller_id)?.label??(branches.find(b=>b.key===r.branch_key)?.label??r.branch_key)+' · ID '+r.seller_id;
+ const summarize=(r:MonthlyConsideration|null)=>r?[...Object.entries(r.metric_levels??{}).map(([id,level])=>{const all=[...metrics,...(otherScale?.metrics??[])];return (all.find(m=>String(m.id)===id)?.metricName??'KPI '+id)+' · '+(level==='semi'?'Semi Senior':level==='senior'?'Senior':'Junior');}),...Object.entries(r.gate_exemptions??{}).filter(([,v])=>v).map(([key])=>key==='route'?'Horario de ruta':'Efectividad')].join(' · ')||'Sin reconocimientos':'Sin revisión anterior';
+ const dateLabel=(value:string)=>new Date(value).toLocaleString('es-AR');
+ async function confirmRevoke(){
+  if(!revoke||revoking||dirty||saving||revokeReason.trim().length<10)return;
+  setRevoking(true);
+  try{const saved=await revokeMonthlyConsideration(revoke,revokeReason.trim());setRecords(old=>old.map(r=>r.branch_key===saved.branch_key&&r.seller_id===saved.seller_id?saved:r));if(selected===saved.branch_key+':'+saved.seller_id){setMetricLevels({});setGateExemptions({});setReason(saved.reason);setBaseline(serialize({}, {}, saved.reason));}setAuditRefresh(v=>v+1);setRevoke(null);notify.success('Consideración anulada. Se conservó el historial.');}
+  catch(e){notify.error(errorMessage(e,'No se pudo anular la consideración.'));}finally{setRevoking(false);}
+ }
+ const historyTotal=historyMode==='active'?activeHistory.length:auditTotal;
  return <section className="mt-6 rounded-[24px] border border-slate-200 bg-white p-5 sm:p-6">
   <div className="flex flex-wrap items-center justify-between gap-3">
    <div><h3 className="text-lg font-semibold text-slate-900">Consideraciones mensuales</h3>
     <p className="mt-1 text-xs text-slate-500">Reconocimientos excepcionales por mes. No modifican KPI ni las escalas permanentes.</p></div>
    <div className="flex flex-wrap items-center gap-2">
     <span className="text-xs text-slate-500">Mes</span>
-    <CategoryMonthPicker value={selectedMonth} onChange={requestMonth} disabled={saving||loading} minMonth="2026-10" label="Mes de consideración"/>
+    <CategoryMonthPicker value={selectedMonth} onChange={requestMonth} disabled={saving||loading||revoking} minMonth="2026-10" label="Mes de consideración"/>
    </div>
   </div>
   {loading?<div className="mt-5 h-24 animate-pulse rounded-xl bg-slate-100"/>:
@@ -211,6 +244,26 @@ export default function CategoryMonthlyConsiderations({
    </>}
    {!selectedChoice&&<p className="mt-5 text-sm text-slate-500">Seleccioná uno o varios vendedores para reconocer KPI o condiciones en el mismo guardado.</p>}
   </>}
+  <div className="mt-6 border-t border-slate-200 pt-5">
+   <div className="flex flex-wrap items-center justify-between gap-3"><h4 className="flex items-center gap-2 text-base font-semibold text-slate-900"><History className="h-4 w-4"/>Historial de consideraciones</h4>
+    <div className="flex gap-1 rounded-xl bg-slate-100 p-1">{(['active','audit'] as const).map(mode=><button key={mode} type="button" aria-pressed={historyMode===mode} onClick={()=>{setHistoryMode(mode);setHistoryPage(0);}} className={'rounded-lg px-3 py-2 text-xs font-medium transition-colors duration-200 '+(historyMode===mode?'bg-white text-slate-900 shadow-sm':'text-slate-500')}>{mode==='active'?'Vigentes':'Todas las revisiones'}</button>)}</div>
+   </div>
+   <div className="mt-3 grid gap-2 sm:grid-cols-2">
+    <RedcomSelect aria-label="Filtrar historial por sucursal" value={historyBranch} onValueChange={setHistoryBranch} accent="neutral" options={[{value:'all',label:'Todas las sucursales'},...branches.map(b=>({value:b.key,label:b.label}))]}/>
+    <input aria-label="Filtrar historial por ID de vendedor" value={historySeller} onChange={e=>setHistorySeller(e.target.value.replace(/[^0-9]/g,''))} placeholder="ID de vendedor" className="h-11 rounded-xl border border-slate-200 px-3 text-sm"/>
+   </div>
+   {loading||(historyMode==='audit'&&auditLoading)?<div className="mt-3 space-y-2">{[0,1,2].map(i=><div key={i} className="h-20 animate-pulse rounded-xl bg-slate-100 motion-reduce:animate-none"/>)}</div>:loadFailed||(historyMode==='audit'&&auditError)?<p role="alert" className="mt-3 text-sm text-rose-600">{auditError||'No se pudieron cargar las consideraciones.'}</p>:historyTotal===0?<p className="py-6 text-center text-sm text-slate-500">No hay consideraciones para estos filtros.</p>:<div className="mt-3 divide-y divide-slate-100">
+    {historyMode==='active'?activeHistory.slice(historyPage*20,(historyPage+1)*20).map(r=><div key={r.branch_key+':'+r.seller_id} className="flex flex-wrap items-start justify-between gap-3 py-3"><div className="min-w-0 flex-1"><p className="text-sm font-medium text-slate-900">{sellerLabel(r)}</p><p className="mt-1 text-xs text-slate-600">{summarize(r)}</p><p className="mt-1 break-words text-xs text-slate-500">{r.reason}</p><p className="mt-1 text-[11px] text-slate-400">Revisión {r.revision} · {dateLabel(r.updated_at)}</p></div><div className="flex gap-2"><button type="button" disabled={saving||revoking||!choices.some(c=>c.key===r.branch_key+':'+r.seller_id)} onClick={()=>selectSellers([r.branch_key+':'+r.seller_id])} className="rounded-lg px-2 py-2 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-40"><Pencil className="mr-1 inline h-4 w-4"/>Editar</button><button type="button" disabled={dirty||saving||revoking} onClick={()=>{setRevoke(r);setRevokeReason('');}} className="rounded-lg px-2 py-2 text-xs text-rose-600 hover:bg-rose-50 disabled:opacity-40"><Trash2 className="mr-1 inline h-4 w-4"/>Anular</button></div></div>):
+    audit.map(r=><div key={r.id} className="py-3"><button type="button" aria-expanded={expandedAudit===r.id} onClick={()=>setExpandedAudit(old=>old===r.id?null:r.id)} className="flex w-full flex-wrap items-center justify-between gap-2 text-left"><span className="text-sm font-medium text-slate-900">{sellerLabel(r)}</span><span className="text-xs text-slate-500">{!hasMonthlyRecognition(r.current_data)?'Anulada':r.prior?'Modificada':'Creada'} · revisión {r.revision} · {dateLabel(r.changed_at)}</span></button><p className="mt-1 break-words text-xs text-slate-600">{r.current_data.reason}</p>{expandedAudit===r.id&&<div className="mt-2 space-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600"><p>Antes: {summarize(r.prior)}</p><p>Después: {summarize(r.current_data)}</p><p>Autor (ID): {r.changed_by}</p></div>}</div>)}
+   </div>}
+   {historyTotal>0&&<div className="mt-3 flex items-center justify-between gap-2 text-xs text-slate-500"><span>{Math.min(historyPage*20+1,historyTotal)}–{Math.min((historyPage+1)*20,historyTotal)} de {historyTotal}</span><div className="flex gap-2"><button type="button" disabled={historyPage===0||auditLoading} onClick={()=>setHistoryPage(p=>p-1)} className="rounded-lg border px-3 py-2 disabled:opacity-40">Anterior</button><button type="button" disabled={(historyPage+1)*20>=historyTotal||auditLoading} onClick={()=>setHistoryPage(p=>p+1)} className="rounded-lg border px-3 py-2 disabled:opacity-40">Siguiente</button></div></div>}
+  </div>
+  <AlertDialog open={revoke!==null} onOpenChange={open=>{if(!open&&!revoking)setRevoke(null);}}>
+   <AlertDialogContent className="rounded-2xl bg-white"><AlertDialogHeader><AlertDialogTitle>¿Anular consideración mensual?</AlertDialogTitle><AlertDialogDescription>Se retirarán todos los reconocimientos de este vendedor para {selectedMonth}. Las revisiones anteriores y los cierres confirmados se conservarán.</AlertDialogDescription></AlertDialogHeader>
+    <label htmlFor="revoke-monthly-reason" className="text-xs font-medium text-slate-700">Motivo de anulación</label><textarea id="revoke-monthly-reason" rows={3} maxLength={500} value={revokeReason} disabled={revoking} onChange={e=>setRevokeReason(e.target.value)} className="rounded-xl border p-3 text-sm" placeholder="Al menos 10 caracteres"/>
+    <AlertDialogFooter><AlertDialogCancel disabled={revoking}>Cancelar</AlertDialogCancel><AlertDialogAction disabled={revoking||revokeReason.trim().length<10} onClick={event=>{event.preventDefault();void confirmRevoke();}} className="bg-rose-600 text-white hover:bg-rose-700">{revoking?'Anulando…':'Anular consideración'}</AlertDialogAction></AlertDialogFooter>
+   </AlertDialogContent>
+  </AlertDialog>
   <AlertDialog open={pendingChange!==null} onOpenChange={open=>{if(!open)setPendingChange(null);}}>
    <AlertDialogContent className="rounded-2xl bg-white">
     <AlertDialogHeader><AlertDialogTitle>Cambios sin guardar</AlertDialogTitle>
