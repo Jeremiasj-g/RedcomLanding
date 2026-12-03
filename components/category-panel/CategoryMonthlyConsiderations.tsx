@@ -40,6 +40,7 @@ export default function CategoryMonthlyConsiderations({
  const [batchRetry,setBatchRetry]=useState(false);
  const [loadFailed,setLoadFailed]=useState(false);
  const [search,setSearch]=useState('');
+ const [historyOpen,setHistoryOpen]=useState(false);
  const [historyMode,setHistoryMode]=useState<'active'|'audit'>('active');
  const [historyBranch,setHistoryBranch]=useState('all');
  const [historySeller,setHistorySeller]=useState('');
@@ -73,11 +74,11 @@ export default function CategoryMonthlyConsiderations({
  const activeHistory=useMemo(()=>records.filter(r=>hasMonthlyRecognition(r)&&(historyBranch==='all'||r.branch_key===historyBranch)&&(historySellerId===undefined||r.seller_id===historySellerId)).sort((a,b)=>b.updated_at.localeCompare(a.updated_at)),[records,historyBranch,historySellerId]);
  useEffect(()=>{setHistoryPage(0);setExpandedAudit(null);},[selectedMonth,historyBranch,historySeller,historyMode]);
  useEffect(()=>{
-  if(historyMode!=='audit')return;
+  if(!historyOpen||historyMode!=='audit')return;
   let live=true;setAuditLoading(true);setAuditError('');setAudit([]);
   void fetchMonthlyConsiderationHistory(selectedMonth,historyPage,{branch:historyBranch==='all'?undefined:historyBranch,sellerId:historySellerId}).then(result=>{if(live){setAudit(result.rows);setAuditTotal(result.total);}}).catch(e=>{if(live)setAuditError(errorMessage(e,'No se pudo cargar el historial.'));}).finally(()=>{if(live)setAuditLoading(false);});
   return()=>{live=false;};
- },[historyMode,selectedMonth,historyPage,historyBranch,historySellerId,auditRefresh]);
+ },[historyOpen,historyMode,selectedMonth,historyPage,historyBranch,historySellerId,auditRefresh]);
  const record=records.find(r=>r.branch_key+':'+r.seller_id===selected);
  const serialize=(levels:Record<string,MonthlyLevel>,gates:Partial<Record<'route'|'effectiveness',boolean>>,note:string)=>
   JSON.stringify([Object.entries(levels).sort(([a],[b])=>a.localeCompare(b)),Boolean(gates.route),Boolean(gates.effectiveness),note]);
@@ -180,6 +181,7 @@ export default function CategoryMonthlyConsiderations({
    <div><h3 className="text-lg font-semibold text-slate-900">Consideraciones mensuales</h3>
     <p className="mt-1 text-xs text-slate-500">Reconocimientos excepcionales por mes. No modifican KPI ni las escalas permanentes.</p></div>
    <div className="flex flex-wrap items-center gap-2">
+    <button type="button" aria-expanded={historyOpen} aria-controls="monthly-consideration-history" disabled={saving||revoking} onClick={()=>{setHistoryOpen(open=>!open);setHistoryPage(0);setAuditRefresh(v=>v+1);}} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 transition-colors duration-200 hover:bg-slate-50 disabled:opacity-40"><History className="h-4 w-4"/>{historyOpen?'Ocultar historial':'Consultar historial'}</button>
     <span className="text-xs text-slate-500">Mes</span>
     <CategoryMonthPicker value={selectedMonth} onChange={requestMonth} disabled={saving||loading||revoking} minMonth="2026-10" label="Mes de consideración"/>
    </div>
@@ -244,7 +246,7 @@ export default function CategoryMonthlyConsiderations({
    </>}
    {!selectedChoice&&<p className="mt-5 text-sm text-slate-500">Seleccioná uno o varios vendedores para reconocer KPI o condiciones en el mismo guardado.</p>}
   </>}
-  <div className="mt-6 border-t border-slate-200 pt-5">
+  {historyOpen&&<div id="monthly-consideration-history" className="mt-6 border-t border-slate-200 pt-5">
    <div className="flex flex-wrap items-center justify-between gap-3"><h4 className="flex items-center gap-2 text-base font-semibold text-slate-900"><History className="h-4 w-4"/>Historial de consideraciones</h4>
     <div className="flex gap-1 rounded-xl bg-slate-100 p-1">{(['active','audit'] as const).map(mode=><button key={mode} type="button" aria-pressed={historyMode===mode} onClick={()=>{setHistoryMode(mode);setHistoryPage(0);}} className={'rounded-lg px-3 py-2 text-xs font-medium transition-colors duration-200 '+(historyMode===mode?'bg-white text-slate-900 shadow-sm':'text-slate-500')}>{mode==='active'?'Vigentes':'Todas las revisiones'}</button>)}</div>
    </div>
@@ -257,7 +259,7 @@ export default function CategoryMonthlyConsiderations({
     audit.map(r=><div key={r.id} className="py-3"><button type="button" aria-expanded={expandedAudit===r.id} onClick={()=>setExpandedAudit(old=>old===r.id?null:r.id)} className="flex w-full flex-wrap items-center justify-between gap-2 text-left"><span className="text-sm font-medium text-slate-900">{sellerLabel(r)}</span><span className="text-xs text-slate-500">{!hasMonthlyRecognition(r.current_data)?'Anulada':r.prior?'Modificada':'Creada'} · revisión {r.revision} · {dateLabel(r.changed_at)}</span></button><p className="mt-1 break-words text-xs text-slate-600">{r.current_data.reason}</p>{expandedAudit===r.id&&<div className="mt-2 space-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600"><p>Antes: {summarize(r.prior)}</p><p>Después: {summarize(r.current_data)}</p><p>Autor (ID): {r.changed_by}</p></div>}</div>)}
    </div>}
    {historyTotal>0&&<div className="mt-3 flex items-center justify-between gap-2 text-xs text-slate-500"><span>{Math.min(historyPage*20+1,historyTotal)}–{Math.min((historyPage+1)*20,historyTotal)} de {historyTotal}</span><div className="flex gap-2"><button type="button" disabled={historyPage===0||auditLoading} onClick={()=>setHistoryPage(p=>p-1)} className="rounded-lg border px-3 py-2 disabled:opacity-40">Anterior</button><button type="button" disabled={(historyPage+1)*20>=historyTotal||auditLoading} onClick={()=>setHistoryPage(p=>p+1)} className="rounded-lg border px-3 py-2 disabled:opacity-40">Siguiente</button></div></div>}
-  </div>
+  </div>}
   <AlertDialog open={revoke!==null} onOpenChange={open=>{if(!open&&!revoking)setRevoke(null);}}>
    <AlertDialogContent className="rounded-2xl bg-white"><AlertDialogHeader><AlertDialogTitle>¿Anular consideración mensual?</AlertDialogTitle><AlertDialogDescription>Se retirarán todos los reconocimientos de este vendedor para {selectedMonth}. Las revisiones anteriores y los cierres confirmados se conservarán.</AlertDialogDescription></AlertDialogHeader>
     <label htmlFor="revoke-monthly-reason" className="text-xs font-medium text-slate-700">Motivo de anulación</label><textarea id="revoke-monthly-reason" rows={3} maxLength={500} value={revokeReason} disabled={revoking} onChange={e=>setRevokeReason(e.target.value)} className="rounded-xl border p-3 text-sm" placeholder="Al menos 10 caracteres"/>

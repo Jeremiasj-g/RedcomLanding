@@ -212,7 +212,7 @@ export default function CategoryPanelPage() {
 
   const [search, setSearch] = useState('');
   const [branchFilter, setBranchFilter] = useState('all');
-  const [activeTab, setActiveTab] = useState<'kpis' | 'sigo' | 'scales' | 'personnel' | 'categories' | 'colors'>('kpis');
+  const [activeTab, setActiveTab] = useState<'kpis' | 'sigo' | 'scales' | 'personnel' | 'categories' | 'colors' | 'considerations'>('kpis');
   const [sigoVisited,setSigoVisited]=useState(false);
   useEffect(()=>{if(activeTab==='sigo')setSigoVisited(true);},[activeTab]);
   const [pendingLeave,setPendingLeave]=useState<{kind:'tab';value:typeof activeTab}|{kind:'month';value:string}|null>(null);
@@ -545,6 +545,7 @@ export default function CategoryPanelPage() {
               icon={<Gauge className="h-4 w-4" />}
               label="Cuadro de escalas"
             />
+            <PanelTab active={activeTab==='considerations'} onClick={()=>requestTab('considerations')} icon={<ShieldCheck className="h-4 w-4"/>} label="Consideraciones"/>
             <PanelTab active={activeTab==='colors'} onClick={()=>requestTab('colors')} icon={<Palette className="h-4 w-4"/>} label="Colores de categorías"/>
             <PanelTab
               active={activeTab === 'personnel'}
@@ -832,7 +833,7 @@ export default function CategoryPanelPage() {
           </section>
             </>
           ) : activeTab === 'sigo' ? null : (
-            <CategoryScaleTab month={selectedMonth} onDirtyChange={setMonthlyDirty}/>
+            activeTab==='considerations'?<CategoryConsiderationsTab month={selectedMonth} onDirtyChange={setMonthlyDirty}/>:<CategoryScaleTab onDirtyChange={setMonthlyDirty}/>
           )}
         </div>
       </main>
@@ -1407,7 +1408,34 @@ function PanelTab({
   );
 }
 
-function CategoryScaleTab({month,onDirtyChange}:{month:string;onDirtyChange:(dirty:boolean)=>void}) {
+function CategoryConsiderationsTab({month,onDirtyChange}:{month:string;onDirtyChange:(dirty:boolean)=>void}) {
+ const [kind,setKind]=useState<'permanent'|'monthly'>('permanent');
+ const [scaleKey,setScaleKey]=useState<CategoryScaleKey>('general');
+ const [configs,setConfigs]=useState<Record<CategoryScaleKey,{metrics:CategoryScaleMetric[];gates:CategoryScaleGate[]}>|null>(null);
+ const [error,setError]=useState('');
+ const [attempt,setAttempt]=useState(0);
+ const [dirty,setDirty]=useState(false);
+ const [pending,setPending]=useState<{kind:'permanent'|'monthly';scale:CategoryScaleKey}|null>(null);
+ useEffect(()=>{onDirtyChange(dirty);return()=>onDirtyChange(false);},[dirty,onDirtyChange]);
+ useEffect(()=>{
+  let live=true;setError('');setConfigs(null);
+  void Promise.all([fetchCategoryScaleConfig('general'),fetchCategoryScaleConfig('refrigerados')]).then(([general,refrigerados])=>{if(live)setConfigs({general,refrigerados});}).catch(e=>{if(live)setError(errorMessage(e,'No se pudieron cargar las escalas.'));});
+  return()=>{live=false;};
+ },[attempt]);
+ function apply(next:{kind:'permanent'|'monthly';scale:CategoryScaleKey}){setKind(next.kind);setScaleKey(next.scale);setDirty(false);}
+ function request(next:{kind:'permanent'|'monthly';scale:CategoryScaleKey}){if(next.kind===kind&&next.scale===scaleKey)return;if(dirty)setPending(next);else apply(next);}
+ const config=configs?.[scaleKey];
+ return <div className="mt-6 space-y-4">
+  <div role="tablist" aria-label="Tipo de consideración" className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+   {([{key:'permanent',label:'Cuadros personalizados'},{key:'monthly',label:'Consideraciones mensuales'}] as const).map(item=><button key={item.key} type="button" role="tab" aria-selected={kind===item.key} onClick={()=>request({kind:item.key,scale:scaleKey})} className={'rounded-xl px-4 py-2.5 text-sm font-medium transition-colors duration-200 motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-slate-600 '+(kind===item.key?'bg-slate-900 text-white':'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50')}>{item.label}</button>)}
+  </div>
+  {kind==='permanent'&&<div className="max-w-xs"><RedcomSelect aria-label="Escala de las consideraciones permanentes" value={scaleKey} onValueChange={value=>request({kind,scale:value as CategoryScaleKey})} accent="neutral" options={[{value:'general',label:'Escala general'},{value:'refrigerados',label:'Refrigerados'}]}/></div>}
+  {error?<div role="alert" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-rose-600">{error}<button type="button" onClick={()=>setAttempt(a=>a+1)} className="ml-3 rounded-lg border px-3 py-2 text-slate-700">Reintentar</button></div>:!config?<div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5"><div className="h-6 w-52 animate-pulse rounded bg-slate-100 motion-reduce:animate-none"/><div className="h-11 animate-pulse rounded-xl bg-slate-100 motion-reduce:animate-none"/><div className="h-24 animate-pulse rounded-xl bg-slate-100 motion-reduce:animate-none"/></div>:kind==='permanent'?<SellerConsiderations metrics={config.metrics} gates={config.gates} branchScope={scaleKey==='refrigerados'?'corrientes_refrigerados':'general'} onDirtyChange={setDirty}/>:<CategoryMonthlyConsiderations month={month} metrics={config.metrics} gates={config.gates} scaleKey={scaleKey} onDirtyChange={setDirty}/>}
+  <AlertDialog open={pending!==null} onOpenChange={open=>{if(!open)setPending(null);}}><AlertDialogContent className="rounded-2xl bg-white"><AlertDialogHeader><AlertDialogTitle>Cambios sin guardar</AlertDialogTitle><AlertDialogDescription>Se descartarán los cambios de la consideración actual.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Seguir editando</AlertDialogCancel><AlertDialogAction onClick={()=>{if(pending)apply(pending);setPending(null);}}>Salir sin guardar</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+ </div>;
+}
+
+function CategoryScaleTab({onDirtyChange}:{onDirtyChange:(dirty:boolean)=>void}) {
  const {colors}=useCategoryColors();
   const [scaleKey,setScaleKey]=useState<CategoryScaleKey>('general');
   const [pendingScale,setPendingScale]=useState<CategoryScaleKey|null>(null);
@@ -1418,11 +1446,9 @@ function CategoryScaleTab({month,onDirtyChange}:{month:string;onDirtyChange:(dir
   });
   const [savedSettings,setSavedSettings]=useState<CategoryScaleSettings|null>(null);
   const [toleranceDraft,setToleranceDraft]=useState('1');
-  const [monthlyConsiderationsDirty,setMonthlyConsiderationsDirty]=useState(false);
   const settingsDirty=Boolean(savedSettings&&(toleranceDraft!==String(savedSettings.percentTolerance)||settings.title!==savedSettings.title||settings.validYear!==savedSettings.validYear));
   const toleranceValid=toleranceDraft.trim()!==''&&Number.isFinite(Number(toleranceDraft))&&Number(toleranceDraft)>=0&&Number(toleranceDraft)<=10;
   const [metrics, setMetrics] = useState<CategoryScaleMetric[]>([]);
-  const [permanentDirty,setPermanentDirty]=useState(false);
 
   const [gates, setGates] = useState<CategoryScaleGate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1435,11 +1461,11 @@ function CategoryScaleTab({month,onDirtyChange}:{month:string;onDirtyChange:(dir
   const [deleteScaleTarget,setDeleteScaleTarget]=useState<{kind:'metric'|'gate';id:number;label:string}|null>(null);
   const [deletingScale,setDeletingScale]=useState(false);
   useEffect(()=>{
-    onDirtyChange(monthlyConsiderationsDirty||settingsDirty||permanentDirty||editingMetricId!==null||editingGateId!==null);
-  },[monthlyConsiderationsDirty,settingsDirty,permanentDirty,editingMetricId,editingGateId,onDirtyChange]);
+    onDirtyChange(settingsDirty||editingMetricId!==null||editingGateId!==null);
+  },[settingsDirty,editingMetricId,editingGateId,onDirtyChange]);
   const requestScale=(next:CategoryScaleKey)=>{
     if(next===scaleKey)return;
-    if(settingsDirty||monthlyConsiderationsDirty||permanentDirty||editingMetricId!==null||editingGateId!==null){setPendingScale(next);return;}
+    if(settingsDirty||editingMetricId!==null||editingGateId!==null){setPendingScale(next);return;}
     setScaleKey(next);
   };
   const confirmScaleDeletion=async()=>{
@@ -1484,7 +1510,7 @@ function CategoryScaleTab({month,onDirtyChange}:{month:string;onDirtyChange:(dir
     };
   }, [scaleKey]);
 
-  useEffect(()=>{setEditingMetricId(null);setEditingGateId(null);setMetricDraft(null);setPermanentDirty(false);setMonthlyConsiderationsDirty(false);},[scaleKey]);
+  useEffect(()=>{setEditingMetricId(null);setEditingGateId(null);setMetricDraft(null);},[scaleKey]);
   const totalWeight = metrics.reduce(
     (sum, metric) => sum + metric.weightPercent,
     0,
@@ -1916,8 +1942,6 @@ function CategoryScaleTab({month,onDirtyChange}:{month:string;onDirtyChange:(dir
         </div>
       </section>
 
-      <SellerConsiderations metrics={metrics} gates={gates} branchScope={scaleKey==='refrigerados'?'corrientes_refrigerados':'general'} onDirtyChange={setPermanentDirty}/>
-      <CategoryMonthlyConsiderations month={month} metrics={metrics} gates={gates} scaleKey={scaleKey} onDirtyChange={setMonthlyConsiderationsDirty}/>
       <AlertDialog open={pendingScale!==null} onOpenChange={open=>{if(!open)setPendingScale(null);}}>
        <AlertDialogContent className="rounded-2xl bg-white"><AlertDialogHeader><AlertDialogTitle>Cambios sin guardar</AlertDialogTitle><AlertDialogDescription>Hay modificaciones pendientes en este cuadro. Si cambiás de escala, se descartarán.</AlertDialogDescription></AlertDialogHeader>
         <AlertDialogFooter><AlertDialogCancel>Seguir editando</AlertDialogCancel><AlertDialogAction className="bg-slate-900 text-white" onClick={()=>{if(pendingScale)setScaleKey(pendingScale);setPendingScale(null);}}>Cambiar sin guardar</AlertDialogAction></AlertDialogFooter>
