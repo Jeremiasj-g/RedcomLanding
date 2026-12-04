@@ -5,6 +5,7 @@ import {CalendarDays,ChevronDown,Download,FileSpreadsheet,Filter,Loader2,Save,Se
 import {readFirstWorksheet} from '@/lib/categoryPanelExcel';
 import {exportSigoMonthlyAverages} from '@/lib/exportSigoMonthlyAverages';
 import {SIGO_REASONS} from '@/lib/categorySigoReasons';
+import {sigoHoursColor} from '@/lib/sigoHoursColor';
 import {RedcomSelect} from '@/components/ui/redcom-select';
 import CategoryMonthPicker from '@/components/category-panel/CategoryMonthPicker';
 import {ColumnFilterPopup} from '@/components/category-panel/CategoryColumnFilters';
@@ -93,13 +94,7 @@ const durationSeconds=(start:string|null,end:string|null):number|null=>{
 const effectiveStart=(row:Daily)=>row.corrected_start??row.first_visit;
 const effectiveEnd=(row:Daily)=>row.corrected_end??row.last_visit;
 const formatDuration=(duration:number)=>[Math.floor(duration/3600),Math.floor(duration%3600/60),duration%60].map(n=>String(n).padStart(2,'0')).join(':');
-const hoursColor=(start:string|null,end:string|null)=>{
- const seconds=durationSeconds(start,end);
- if(seconds===null)return 'bg-slate-100 text-slate-500';
- if(seconds<5*3600)return 'bg-red-100 text-red-700';
- if(seconds<5*3600+20*60)return 'bg-amber-100 text-amber-800';
- return 'bg-emerald-100 text-emerald-700';
-};
+const hoursColor=(start:string|null,end:string|null)=>sigoHoursColor(durationSeconds(start,end));
 const workedHours=(start:string|null,end:string|null)=>{
  if(!start||!end)return '—';
  const seconds=(time:string)=>{const [h,m,s]=time.split(':').map(Number);return h*3600+m*60+s;};
@@ -853,7 +848,7 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
        <td className="px-2.5 py-2.5 font-medium tabular-nums text-slate-600">{item.id}</td>
        <td className="border-l-[3px] border-l-slate-400 px-2.5 py-2.5 text-slate-700">{item.supervisor}</td>
        <td className="px-2.5 py-2.5 font-semibold text-slate-900">{item.seller}</td>
-       <td className="px-2.5 py-2.5"><span className={'inline-flex rounded-lg px-2.5 py-1 font-semibold tabular-nums '+(item.days?item.seconds/item.days<5*3600?'bg-red-100 text-red-700':item.seconds/item.days<5*3600+20*60?'bg-amber-100 text-amber-800':'bg-emerald-100 text-emerald-700':'bg-slate-100 text-slate-500')}>{item.days?formatDuration(Math.round(item.seconds/item.days)):'—'}</span></td>
+       <td className="px-2.5 py-2.5"><span className={'inline-flex rounded-lg px-2.5 py-1 font-semibold tabular-nums '+sigoHoursColor(item.days?item.seconds/item.days:null)}>{item.days?formatDuration(Math.round(item.seconds/item.days)):'—'}</span></td>
        <td className="px-2.5 py-2.5 text-right font-medium tabular-nums"><span className={item.daysToConsider>0?'inline-flex rounded-md bg-amber-200/70 px-2 py-1 text-amber-950':'text-slate-500'}>{item.daysToConsider}</span></td>
        <td className="px-2.5 py-2.5 text-right font-medium tabular-nums"><span className={'inline-flex rounded-md px-2 py-1 '+(item.unvisited>0?'bg-amber-100 text-amber-800':'bg-emerald-50 text-emerald-700')}>{item.unvisited.toLocaleString('es-AR')}</span></td>
       </tr>)}</tbody>
