@@ -103,7 +103,7 @@ export function initClientesCalificadosDashboard(options = {}){
         const keptRows = kept.length - 1;
         totalKept += keptRows;
         byBrand[code] = {
-          workbook: { ...workbook, Sheets: { ...workbook.Sheets, [sheetName]: XLSX.utils.aoa_to_sheet(kept) } },
+          workbook: { cccRows: kept },
           keptRows, removedRows: Math.max(0, candidateRows - keptRows), candidateRows,
         };
       }
@@ -112,6 +112,19 @@ export function initClientesCalificadosDashboard(options = {}){
     }
     let baseFile = null;
     let lastReportData = null;
+    let pendingMix = null;
+    const resultCache = new Map();
+    let pendingDropsize = null;
+    function showDropsize(receipt,isolated){
+      pendingDropsize = {receipt,isolated};
+      if(getActiveTab()==='dropsize')flushDropsize();
+    }
+    function flushDropsize(){
+      if(!pendingDropsize)return;
+      const {receipt,isolated}=pendingDropsize;pendingDropsize=null;
+      if(receipt)renderCachedDropsizeDashboard(receipt);else setDropsizeEmptyState('Importá el reporte de comprobantes desde la pestaña DROPSIZE para calcular el indicador.');
+      if(isolated)renderCachedDropsizeDashboard(isolated);else {const area=document.getElementById('dropsizeHierarchyArea');if(area)area.innerHTML='<div class="report-empty dropsize-placeholder compact"><div class="report-empty-icon">↕</div><h2>Detalle comercial</h2><p>Importá un reporte aislado de una sola marca para visualizar el detalle comercial.</p></div>';}
+    }
     let processing = false;
     function normSuc(s){
       s = String(s||"").trim().toUpperCase();
@@ -169,7 +182,7 @@ export function initClientesCalificadosDashboard(options = {}){
       el.textContent = msg;
       el.className = 'status' + (isError ? ' error' : '');
     }
-    function readWorkbook(file){
+    function readWorkbookMain(file){
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = (e) => {
@@ -182,6 +195,25 @@ export function initClientesCalificadosDashboard(options = {}){
         reader.onerror = reject;
         reader.readAsArrayBuffer(file);
       });
+    }
+    async function readWorkbook(file){
+      if (typeof Worker !== 'function' || file.size < 1024*1024) return readWorkbookMain(file);
+      let worker;
+      try {
+        worker = new Worker('/ccc-excel-worker.js');
+        const buffer = await file.arrayBuffer();
+        return await new Promise((resolve,reject)=>{
+          const timer = setTimeout(()=>reject(new Error('Tiempo de lectura agotado')),60000);
+          const finish=(error,workbook)=>{clearTimeout(timer);error?reject(error):resolve(workbook);};
+          worker.onmessage=({data})=>finish(data.error?new Error(data.error):null,data.workbook);
+          worker.onerror=()=>finish(new Error('No se pudo iniciar el lector Excel'));
+          worker.onmessageerror=()=>finish(new Error('No se pudo recuperar el Excel'));
+          try { worker.postMessage(buffer,[buffer]); } catch(error){finish(error);}
+        });
+      } catch(error) {
+        console.warn('[CCC] Lectura alternativa de Excel:',error.message);
+        return readWorkbookMain(file);
+      } finally { worker?.terminate(); }
     }
     /* ---------- Upload handlers ---------- */
     const baseInputElement = document.getElementById('fileBase');
@@ -225,6 +257,8 @@ export function initClientesCalificadosDashboard(options = {}){
     function clearLocalSelections(){
       baseFile = null;
       lastReportData = null;
+      pendingMix = null;
+      pendingDropsize = null;
       const baseInput = document.getElementById('fileBase');
       if (baseInput) baseInput.value = '';
     }
@@ -232,7 +266,11 @@ export function initClientesCalificadosDashboard(options = {}){
     window.addEventListener('ccc:workspace-files-changed', checkReady);
     window.addEventListener('ccc:brand-config-changed', checkReady);
     window.addEventListener('ccc:shared-personal-detail-status-changed', checkReady);
-    window.addEventListener('ccc:active-tab-changed', checkReady);
+    window.addEventListener('ccc:active-tab-changed', () => {
+      checkReady();
+      if(getActiveTab()==='dropsize')flushDropsize();
+      if (getActiveTab() === 'mix' && pendingMix) { const data = pendingMix; pendingMix = null; renderMixReport(data); }
+    });
     window.addEventListener('ccc:branch-changed', () => {
       clearLocalSelections();
       checkReady();
@@ -252,6 +290,10 @@ export function initClientesCalificadosDashboard(options = {}){
     async function processDashboards({ automatic = false } = {}){
       if (processing) return;
       processing = true;
+      const started = performance.now();
+      let stageStart = started;
+      const timings = {};
+      const stage = name => { const now = performance.now(); timings[name] = Math.round(now-stageStart); stageStart = now; };
       window.dispatchEvent(new CustomEvent('ccc:processing-start', { detail: { automatic } }));
       setStatus(automatic ? 'Actualizando dashboards automáticamente…' : 'Procesando…');
       const processButton = document.getElementById('btnProcess');
@@ -271,7 +313,8 @@ export function initClientesCalificadosDashboard(options = {}){
         const sourceFingerprint = getSourceFingerprint();
         if (automatic && sourceFingerprint) {
           try {
-            const cached = await loadDashboardCache(selectedBranch, sourceFingerprint);
+            const cacheKey = JSON.stringify([selectedBranch,sourceFingerprint]);
+            const cached = resultCache.get(cacheKey) ?? await loadDashboardCache(selectedBranch, sourceFingerprint);
             const payload = cached?.payload;
             if (
               payload?.version === 1 &&
@@ -289,22 +332,9 @@ export function initClientesCalificadosDashboard(options = {}){
                 lastReportData.selectedLineaCode,
               );
 
-              if (payload.dropsizeReceipt) {
-                renderCachedDropsizeDashboard(payload.dropsizeReceipt);
-              } else {
-                setDropsizeEmptyState(
-                  'Importá el reporte de comprobantes desde la pestaña DROPSIZE para calcular el indicador.'
-                );
-              }
-
-              if (payload.dropsizeIsolated) {
-                renderCachedDropsizeDashboard(payload.dropsizeIsolated);
-              } else {
-                const isolatedArea = document.getElementById('dropsizeHierarchyArea');
-                if (isolatedArea) {
-                  isolatedArea.innerHTML = '<div class="report-empty dropsize-placeholder compact"><div class="report-empty-icon">↕</div><h2>Detalle comercial</h2><p>Importá un reporte aislado de una sola marca para visualizar Jefe de ventas, Supervisor, Vendedor, Ruta y Cliente.</p></div>';
-                }
-              }
+              resultCache.set(cacheKey,cached);
+              while(resultCache.size>2)resultCache.delete(resultCache.keys().next().value);
+              showDropsize(payload.dropsizeReceipt,payload.dropsizeIsolated);
 
               const updatedDate = document.getElementById('updatedDate');
               if (updatedDate && payload.generatedAt) {
@@ -324,6 +354,7 @@ export function initClientesCalificadosDashboard(options = {}){
           resolvePadronFile(),
           baseFile || (hasStoredWorkspaceFile('sales') ? resolveWorkspaceFile('sales') : null),
         ]);
+        stage('cache_and_download');
         if (!sharedDetailFile) {
           throw new Error('Administración debe cargar Detalle personal global desde Configuración.');
         }
@@ -336,6 +367,7 @@ export function initClientesCalificadosDashboard(options = {}){
 
         if (!effectiveSalesFile) throw new Error('No hay un archivo de ventas guardado para la sucursal seleccionada.');
         const wbBComplete = await readWorkbook(effectiveSalesFile);
+        stage('excel_and_personnel');
         const salesByBrand = buildSalesWorkbooksByBrand(wbBComplete);
         const rowsByLine = {};
         const allRows = [];
@@ -376,7 +408,8 @@ export function initClientesCalificadosDashboard(options = {}){
           lineasDetectadas,
           selectedLineaCode,
         };
-        renderReport(allRows, periodo, lineasDetectadas, selectedLineaCode);
+        stage('sales_processing');
+        // Render once after the existing hierarchy sanitizer has run.
 
         let dropsizeReceiptSnapshot = null;
         let dropsizeIsolatedSnapshot = null;
@@ -389,6 +422,7 @@ export function initClientesCalificadosDashboard(options = {}){
           const wbDropsize = await readWorkbook(dropsizeSalesFile);
           dropsizeReceiptSnapshot = await processDropsizeDashboard({
             XLSX,
+            render: false,
             receiptWorkbook: wbDropsize,
             salesWorkbook: salesByBrand[selectedLineaCode]?.workbook || null,
             salesWorkbooksByBrand: Object.fromEntries(
@@ -421,6 +455,7 @@ export function initClientesCalificadosDashboard(options = {}){
           const wbIsolated = await readWorkbook(isolatedFile);
           dropsizeIsolatedSnapshot = await processDropsizeIsolatedDashboard({
             XLSX,
+            render: false,
             salesWorkbook: wbIsolated,
             detailWorkbook: wbDetalle,
             selectedSucursal,
@@ -436,9 +471,10 @@ export function initClientesCalificadosDashboard(options = {}){
           isolatedArea.innerHTML = '<div class="report-empty dropsize-placeholder compact"><div class="report-empty-icon">↕</div><h2>Detalle comercial</h2><p>Importá un reporte aislado de una sola marca para visualizar Jefe de ventas, Supervisor, Vendedor, Ruta y Cliente.</p></div>';
         }
 
+        stage('dropsize');
         if (sourceFingerprint) {
           try {
-            await saveDashboardCache(selectedBranch, sourceFingerprint, {
+            const sanitized = await saveDashboardCache(selectedBranch, sourceFingerprint, {
               version: 1,
               generatedAt: new Date().toISOString(),
               reportData: lastReportData,
@@ -447,11 +483,22 @@ export function initClientesCalificadosDashboard(options = {}){
               dropsizeReceipt: dropsizeReceiptSnapshot,
               dropsizeIsolated: dropsizeIsolatedSnapshot,
             });
+            if (sanitized && getSelectedBranch() === selectedBranch && getSourceFingerprint() === sourceFingerprint) {
+              PADRON = sanitized.padron; LISTADO = sanitized.listado; lastReportData = sanitized.reportData;
+              dropsizeReceiptSnapshot=sanitized.dropsizeReceipt;
+              dropsizeIsolatedSnapshot=sanitized.dropsizeIsolated;
+              resultCache.set(JSON.stringify([selectedBranch,sourceFingerprint]),{payload:sanitized});
+              while(resultCache.size>2)resultCache.delete(resultCache.keys().next().value);
+            }
           } catch (cacheError) {
             console.warn('[CCC] No se pudo guardar el dashboard persistido:', cacheError);
           }
         }
 
+        stage('cache_save');
+        renderReport(lastReportData.rows,lastReportData.periodo,lastReportData.lineasDetectadas,lastReportData.selectedLineaCode);
+        showDropsize(dropsizeReceiptSnapshot,dropsizeIsolatedSnapshot);
+        stage('render');
         const selectedFilter = salesByBrand[selectedLineaCode];
         const filterSummary = selectedFilter
           ? ` Para ${LINEAS[selectedLineaCode]?.label || selectedLineaCode} se eliminaron ${selectedFilter.removedRows.toLocaleString('es-AR')} filas y se analizaron ${selectedFilter.keptRows.toLocaleString('es-AR')} filas.`
@@ -469,6 +516,8 @@ export function initClientesCalificadosDashboard(options = {}){
         console.error(err);
         processError = err;
       }finally{
+        stage('remaining');
+        console.info('[CCC] Rendimiento (ms)', {...timings,total:Math.round(performance.now()-started)});
         processing = false;
         checkReady();
         window.dispatchEvent(new CustomEvent('ccc:processing-end', {
@@ -552,8 +601,7 @@ export function initClientesCalificadosDashboard(options = {}){
     }
     /* ---------- Parse Base ---------- */
     function parseBase(wb, selectedBranch = '', selectedSucursal = ''){
-      const sheet = wb.Sheets[wb.SheetNames[0]];
-      const rowsArr = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null });
+      const rowsArr = wb.cccRows ?? XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: null });
       if (!rowsArr.length) throw new Error('El archivo base está vacío.');
       const headers = rowsArr[0].map(h => String(h||'').trim());
       const idx = {};
@@ -2234,7 +2282,7 @@ export function initClientesCalificadosDashboard(options = {}){
       const firstDetail = Array.from(area.querySelectorAll('.sup-card')).find(c => c.querySelector('.sup-body'));
       if (firstDetail) firstDetail.classList.add('open');
 
-      renderMixReport({
+      pendingMix = {
         rows: analysisRows,
         periodo,
         lineasDetectadas,
@@ -2246,7 +2294,8 @@ export function initClientesCalificadosDashboard(options = {}){
         artLabels,
         cantidadPorArticuloCliente,
         cantidadPorArticuloSucursal,
-      });
+      };
+      if (getActiveTab() === 'mix') { const data = pendingMix; pendingMix = null; renderMixReport(data); }
     }
   } finally {
     EventTarget.prototype.addEventListener = nativeAddEventListener;

@@ -113,7 +113,7 @@ export async function saveCccDashboardCache(params: {
   sourceFingerprint: string;
   payload: CccDashboardCachePayload;
   userId?: string | null;
-}): Promise<void> {
+}): Promise<CccDashboardCachePayload | undefined> {
   if (activeSnapshotId()) return;
 
   const branchKey = String(params.branch || "").trim().toLowerCase();
@@ -139,16 +139,7 @@ export async function saveCccDashboardCache(params: {
 
   if (error) throw error;
 
-  // Si el procesamiento acaba de generar datos desde cero, el runtime ya había
-  // pintado el resultado antes de persistirlo. Se dispara una segunda lectura,
-  // ahora desde el cache saneado, sin recargar la página completa.
-  if (typeof window !== "undefined") {
-    window.setTimeout(() => {
-      window.dispatchEvent(new CustomEvent("ccc:auto-process", {
-        detail: { reason: "commercial-hierarchy-filter" },
-      }));
-    }, 0);
-  }
+  return sanitizedPayload;
 }
 
 export async function deleteCccDashboardCache(branch: string): Promise<void> {

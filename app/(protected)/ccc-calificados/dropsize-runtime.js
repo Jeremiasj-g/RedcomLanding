@@ -332,7 +332,10 @@ function renderEmpty(message = "Importá los archivos para generar el dashboard"
     </div>`;
 }
 
+const detailMapsCache = new WeakMap();
 function parseDetailWorkbook(XLSX, workbook) {
+  const cached = detailMapsCache.get(workbook);
+  if (cached) return cached;
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null });
   const headerRow = findHeaderRow(rows, [
@@ -500,14 +503,9 @@ function parseDetailWorkbook(XLSX, workbook) {
     };
   };
 
-  return {
-    people,
-    peopleByName,
-    peopleByCode,
-    peopleByBranchName,
-    peopleByBranchCode,
-    resolveHierarchy,
-  };
+  const result = { people, peopleByName, peopleByCode, peopleByBranchName, peopleByBranchCode, resolveHierarchy };
+  detailMapsCache.set(workbook,result);
+  return result;
 }
 
 export function buildSellerSupervisorListFromDetailWorkbook(XLSX, workbook) {
@@ -547,8 +545,7 @@ export function buildSellerSupervisorListFromDetailWorkbook(XLSX, workbook) {
 }
 
 function parseSalesWorkbook(XLSX, workbook, selectedSucursal, detailMaps, requestedLineCode, selectedBranch = "") {
-  const sheet = workbook.Sheets[workbook.SheetNames[0]];
-  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null });
+  const rows = workbook.cccRows ?? XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { header: 1, defval: null });
   if (!rows.length) throw new Error("El archivo de ventas está vacío.");
 
   const headerRow = findHeaderRow(rows, [
@@ -1502,6 +1499,7 @@ function renderReceiptDropsize(results, branchLabel, selectedLineCode, onLineCha
 
 export async function processDropsizeDashboard({
   XLSX,
+  render = true,
   receiptWorkbook = null,
   salesWorkbook = null,
   salesWorkbooksByBrand = {},
@@ -1568,7 +1566,7 @@ export async function processDropsizeDashboard({
       );
     };
 
-    renderForLine(initialLine);
+    if(render)renderForLine(initialLine);
 
     return {
       mode: "receipt",
@@ -1630,6 +1628,7 @@ export async function processDropsizeIsolatedDashboard({
   branchLabel,
   brandConfig = [],
   targetAreaId = "dropsizeHierarchyArea",
+  render = true,
 }) {
   if (!Object.keys(configureDropsizeLines(brandConfig)).length) {
     throw new Error("No hay marcas configuradas para generar DROPSIZE.");
@@ -1652,7 +1651,7 @@ export async function processDropsizeIsolatedDashboard({
     selectedBranch,
   );
 
-  renderStructure(parsed.structure, resolvedBranchLabel, {
+  if(render)renderStructure(parsed.structure, resolvedBranchLabel, {
     lineasDetectadas: parsed.lineasDetectadas,
     selectedLineCode: parsed.selectedLineCode,
     onLineChange: () => {},
