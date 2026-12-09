@@ -175,6 +175,7 @@ async function validateDropsizeReportFile(file: File) {
   const workbook = XLSX.read(await file.arrayBuffer(), {
     type: "array",
     cellDates: true,
+    sheetRows: 1,
   });
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   if (!sheet) throw new Error("El reporte DROPSIZE no contiene una hoja válida.");
@@ -216,6 +217,7 @@ async function validateClientBaseFile(file: File) {
   const workbook = XLSX.read(await file.arrayBuffer(), {
     type: "array",
     cellDates: true,
+    sheetRows: 2,
   });
 
   const clientes = workbook.Sheets["Clientes"];
@@ -748,7 +750,7 @@ function DashboardContent({ me }: { me: DashboardUser }) {
         resolvePadronFile: async () => {
           const branch = selectedBranchRef.current;
           if (!branch) throw new Error("Seleccioná una sucursal.");
-          const { file, meta } = await downloadClientBase(branch);
+          const { file, meta } = await downloadClientBase(branch, clientBaseMetaRef.current ?? undefined);
           clientBaseMetaRef.current = meta;
           setClientBaseMeta((current) =>
             current?.updated_at === meta.updated_at ? current : meta,
@@ -761,7 +763,7 @@ function DashboardContent({ me }: { me: DashboardUser }) {
           }
           const branch = selectedBranchRef.current;
           if (!branch) throw new Error("Seleccioná una sucursal.");
-          const { file, meta } = await downloadWorkspaceFile(branch, kind);
+          const { file, meta } = await downloadWorkspaceFile(branch, kind, workspaceFilesRef.current[kind]);
           setWorkspaceFiles((current) =>
             current[kind]?.updated_at === meta.updated_at
               ? current
@@ -770,7 +772,7 @@ function DashboardContent({ me }: { me: DashboardUser }) {
           return file;
         },
         resolveSharedPersonalDetail: async () => {
-          const { file, meta } = await downloadSharedPersonalDetail();
+          const { file, meta } = await downloadSharedPersonalDetail(sharedPersonalDetailMetaRef.current ?? undefined);
           sharedPersonalDetailMetaRef.current = meta;
           setSharedPersonalDetailMeta((current) =>
             current?.updated_at === meta.updated_at ? current : meta,
@@ -1106,7 +1108,7 @@ function DashboardContent({ me }: { me: DashboardUser }) {
               <span>Sucursal de trabajo</span>
               <select
                 value={selectedBranch}
-                disabled={branchesLoading || fileActionBusy}
+                disabled={branchesLoading || fileActionBusy || dashboardProcessing}
                 onChange={(event) => setSelectedBranch(event.target.value)}
               >
                 {availableBranches.length === 0 ? (
@@ -1162,7 +1164,7 @@ function DashboardContent({ me }: { me: DashboardUser }) {
                   type="file"
                   id="fileDropsizeSales"
                   accept=".xlsx,.xls"
-                  disabled={!selectedBranch || fileActionBusy || !xlsxReady}
+                  disabled={!selectedBranch || fileActionBusy || dashboardProcessing || !xlsxReady}
                   onChange={handleWorkspaceFileUpload("dropsize_sales")}
                 />
                 <div className="ico">
@@ -1205,7 +1207,7 @@ function DashboardContent({ me }: { me: DashboardUser }) {
                   type="file"
                   id="fileDropsizeIsolated"
                   accept=".xlsx,.xls"
-                  disabled={!selectedBranch || fileActionBusy || !xlsxReady}
+                  disabled={!selectedBranch || fileActionBusy || dashboardProcessing || !xlsxReady}
                   onChange={handleWorkspaceFileUpload("dropsize_isolated")}
                 />
                 <div className="ico">
@@ -1248,7 +1250,7 @@ function DashboardContent({ me }: { me: DashboardUser }) {
                 type="file"
                 id="filePadron"
                 accept=".xlsx,.xls"
-                disabled={!selectedBranch || fileActionBusy || !xlsxReady}
+                disabled={!selectedBranch || fileActionBusy || dashboardProcessing || !xlsxReady}
                 onChange={handleClientBaseUpload}
               />
               <div className="ico">
@@ -1438,7 +1440,7 @@ function DashboardContent({ me }: { me: DashboardUser }) {
                   <span>Sucursal a configurar</span>
                   <select
                     value={selectedBranch}
-                    disabled={branchesLoading || fileActionBusy}
+                    disabled={branchesLoading || fileActionBusy || dashboardProcessing}
                     onChange={(event) => setSelectedBranch(event.target.value)}
                   >
                     {availableBranches.length === 0 ? (

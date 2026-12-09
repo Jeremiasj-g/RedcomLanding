@@ -294,7 +294,7 @@ export async function getCurrentEligibleCccHierarchy(): Promise<CccEligibleHiera
 
   cachedPromise = (async () => {
     try {
-      const { file } = await downloadSharedPersonalDetail();
+      const { file } = await downloadSharedPersonalDetail(meta);
       const hierarchy = await buildHierarchy(file, detailVersion);
       cachedHierarchy = hierarchy;
       return hierarchy;

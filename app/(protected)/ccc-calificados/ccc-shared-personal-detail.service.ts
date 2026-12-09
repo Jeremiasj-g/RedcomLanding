@@ -59,13 +59,13 @@ export async function getSharedPersonalDetailMeta(): Promise<CccSharedFileMeta |
   return (data as CccSharedFileMeta | null) ?? null;
 }
 
-export async function downloadSharedPersonalDetail(): Promise<{
+export async function downloadSharedPersonalDetail(knownMeta?: CccSharedFileMeta): Promise<{
   file: File;
   meta: CccSharedFileMeta;
 }> {
   if (activeSnapshotId()) throw new Error("El período congelado ya contiene la jerarquía procesada.");
 
-  const meta = await getSharedPersonalDetailMeta();
+  const meta = knownMeta ?? await getSharedPersonalDetailMeta();
   if (!meta) {
     throw new Error("Todavía no hay un archivo Detalle personal global guardado.");
   }

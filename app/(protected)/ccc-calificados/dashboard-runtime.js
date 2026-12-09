@@ -78,60 +78,36 @@ export function initClientesCalificadosDashboard(options = {}){
       LINEAS = next;
       return LINEAS;
     }
-    function filterSalesWorkbookByBrand(workbook, targetLineCode){
+    function buildSalesWorkbooksByBrand(workbook){
       const sheetName = workbook.SheetNames[0];
       const sheet = workbook.Sheets[sheetName];
       const rowsArr = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null });
       if (!rowsArr.length) throw new Error('El archivo de ventas está vacío.');
-
       const headers = rowsArr[0].map(h => String(h || '').trim());
       const marcaIdx = headers.indexOf('Marca');
       const lineIdx = marcaIdx >= 0 ? marcaIdx + 1 : headers.indexOf('Descripción.3');
       if (lineIdx < 0) throw new Error('No se encontró la columna de marca/línea en el archivo de ventas.');
-
-      const normalizedTarget = normalizeLineCode(targetLineCode);
-      const kept = [rowsArr[0]];
+      const codes = Object.keys(LINEAS);
+      const grouped = new Map(codes.map(code => [normalizeLineCode(code), [rowsArr[0]]]));
       let candidateRows = 0;
-
       for (let i = 1; i < rowsArr.length; i++){
         const row = rowsArr[i];
         if (!row || row.every(value => value === null || value === undefined || value === '')) continue;
-        candidateRows += 1;
-        const lineCode = normalizeLineCode(row[lineIdx]);
-
-        // Importante: no se omiten las otras marcas durante el cálculo.
-        // Se construye un workbook NUEVO donde esas filas directamente ya no existen.
-        if (lineCode === normalizedTarget) kept.push(row);
+        candidateRows++;
+        grouped.get(normalizeLineCode(row[lineIdx]))?.push(row);
       }
-
-      const filteredSheet = XLSX.utils.aoa_to_sheet(kept);
-      const filteredWorkbook = {
-        ...workbook,
-        Sheets: { ...workbook.Sheets, [sheetName]: filteredSheet },
-      };
-
-      return {
-        workbook: filteredWorkbook,
-        keptRows: kept.length - 1,
-        removedRows: Math.max(0, candidateRows - (kept.length - 1)),
-        candidateRows,
-      };
-    }
-
-    function buildSalesWorkbooksByBrand(workbook){
       const byBrand = {};
       let totalKept = 0;
-
-      Object.keys(LINEAS).forEach(lineCode => {
-        const result = filterSalesWorkbookByBrand(workbook, lineCode);
-        byBrand[lineCode] = result;
-        totalKept += result.keptRows;
-      });
-
-      if (!totalKept){
-        throw new Error('El archivo de ventas no contiene filas de las marcas configuradas para esta sucursal.');
+      for (const code of codes){
+        const kept = grouped.get(normalizeLineCode(code));
+        const keptRows = kept.length - 1;
+        totalKept += keptRows;
+        byBrand[code] = {
+          workbook: { ...workbook, Sheets: { ...workbook.Sheets, [sheetName]: XLSX.utils.aoa_to_sheet(kept) } },
+          keptRows, removedRows: Math.max(0, candidateRows - keptRows), candidateRows,
+        };
       }
-
+      if (!totalKept) throw new Error('El archivo de ventas no contiene filas de las marcas configuradas para esta sucursal.');
       return byBrand;
     }
     let baseFile = null;
@@ -343,19 +319,21 @@ export function initClientesCalificadosDashboard(options = {}){
           }
         }
 
-        const sharedDetailFile = await resolveSharedPersonalDetail();
+        const [sharedDetailFile, storedPadronFile, effectiveSalesFile] = await Promise.all([
+          resolveSharedPersonalDetail(),
+          resolvePadronFile(),
+          baseFile || (hasStoredWorkspaceFile('sales') ? resolveWorkspaceFile('sales') : null),
+        ]);
         if (!sharedDetailFile) {
           throw new Error('Administración debe cargar Detalle personal global desde Configuración.');
         }
         const wbDetalle = await readWorkbook(sharedDetailFile);
         LISTADO = buildSellerSupervisorListFromDetailWorkbook(XLSX, wbDetalle);
 
-        const storedPadronFile = await resolvePadronFile();
         if (!storedPadronFile) throw new Error('No se encontró una base de clientes guardada para ' + (getSelectedBranchLabel() || selectedBranch) + '.');
         const wbP = await readWorkbook(storedPadronFile);
         PADRON = parsePadron(wbP, selectedSucursal);
 
-        const effectiveSalesFile = baseFile || (hasStoredWorkspaceFile('sales') ? await resolveWorkspaceFile('sales') : null);
         if (!effectiveSalesFile) throw new Error('No hay un archivo de ventas guardado para la sucursal seleccionada.');
         const wbBComplete = await readWorkbook(effectiveSalesFile);
         const salesByBrand = buildSalesWorkbooksByBrand(wbBComplete);

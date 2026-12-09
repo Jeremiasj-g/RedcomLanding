@@ -222,10 +222,11 @@ export async function uploadClientBase(params: {
 
 export async function downloadClientBase(
   branch: string,
+  knownMeta?: CccClientBaseMeta,
 ): Promise<{ file: File; meta: CccClientBaseMeta }> {
   if (activeSnapshotId()) throw new Error("El período congelado no necesita descargar la base fuente.");
 
-  const meta = await getClientBaseMeta(branch);
+  const meta = knownMeta?.branch_key === normalizeBranch(branch) ? knownMeta : await getClientBaseMeta(branch);
   if (!meta) {
     throw new Error(
       "La sucursal seleccionada todavía no tiene una base de clientes guardada.",
@@ -396,10 +397,11 @@ export async function uploadWorkspaceFile(params: {
 export async function downloadWorkspaceFile(
   branch: string,
   kind: CccWorkspaceFileKind,
+  knownMeta?: CccWorkspaceFileMeta,
 ): Promise<{ file: File; meta: CccWorkspaceFileMeta }> {
   if (activeSnapshotId()) throw new Error("El período congelado no necesita descargar el archivo fuente.");
 
-  const meta = await getWorkspaceFileMeta(branch, kind);
+  const meta = knownMeta?.branch_key === normalizeBranch(branch) && knownMeta.file_kind === kind ? knownMeta : await getWorkspaceFileMeta(branch, kind);
   if (!meta) throw new Error("No hay un archivo guardado para la sucursal seleccionada.");
 
   const { data, error } = await supabase.storage
