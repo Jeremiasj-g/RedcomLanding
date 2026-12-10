@@ -22,7 +22,7 @@ export function appendManualAnalysis(XLSX, target, source, groups, lines, branch
   const rawFormat='0.000000';
   rows.forEach((r,i)=>{const n=i+2;sheet['C'+n].z=rawFormat;put('E'+n,number(r.detalleUnidadesCompradas,'C'+n+'*D'+n,rawFormat));});
   let desktopCount=0,webCount=0;
-  Array.from(clients.entries()).sort(([a],[b])=>a.localeCompare(b,'es',{numeric:true})).forEach(([id,item],i)=>{
+  Array.from(clients.entries()).sort(([a,left],[b,right])=>right.raw-left.raw||a.localeCompare(b,'es',{numeric:true})).forEach(([id,item],i)=>{
    const n=i+2;
    const criterion=id.replace(/~/g,'~~').replace(/\*/g,'~*').replace(/\?/g,'~?').replace(/"/g,'""');
    const cond='"='+criterion+'"';
