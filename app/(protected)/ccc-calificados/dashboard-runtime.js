@@ -1,4 +1,5 @@
 import { captureManualQualified, reconcileQualified } from './ccc-reconciliation';
+import { appendManualAnalysis } from './ccc-manual-analysis-export';
 import {
   buildSellerSupervisorListFromDetailWorkbook,
   processDropsizeDashboard,
@@ -2054,7 +2055,32 @@ export function initClientesCalificadosDashboard(options = {}){
       area.appendChild(kpiWrap);
       const manual = lastReportData?.manualQualified?.[lineaCode];
       const reconciliation = Array.isArray(manual) ? reconcileQualified(manual, structure, ventasPorCliente, umbral, general.logrados) : null;
-      onReconciliation({line:lineaInfo.label,quota:umbral,period:periodo,branch:getSelectedBranchLabel(),result:reconciliation,ambiguousReturns:(lastReportData?.returnReconciliation?.ambiguous || []).filter(r=>r.line===lineaCode).length});
+      const exportBranch=getSelectedBranch(),exportFingerprint=getSourceFingerprint(),exportSucursal=getSelectedSucursalName();
+      const exportConfig=Object.fromEntries(Object.entries(LINEAS).map(([key,value])=>[key,{...value}]));
+      const exportReport=lastReportData;
+      const historical=Number(new URLSearchParams(window.location.search).get('ccc_snapshot')||0)>0;
+      const appendAnalysis=historical?undefined:async(book)=>{
+        const assertCurrent=()=>{if(getSelectedBranch()!==exportBranch||getSourceFingerprint()!==exportFingerprint||lastReportData!==exportReport)throw new Error('Los datos cambiaron. Volvé a abrir la conciliación.');};
+        assertCurrent();
+        const file=baseFile || await resolveWorkspaceFile('sales');
+        if(!file)throw new Error('No se encuentra el archivo original de ventas.');
+        const source=await readWorkbook(file);
+        assertCurrent();
+        const grouped=buildSalesWorkbooksByBrand(source);
+        const manualRows={};
+        for(const code of Object.keys(exportConfig)){
+          const item=grouped[code];
+          manualRows[code]=item?.keptRows?parseBase(item.workbook,exportBranch,exportSucursal).rows.filter(r=>r.sucursal===exportSucursal&&r.linea===code):[];
+        }
+        // Verify the raw source matches the qualified universe used by the report.
+        const fresh=captureManualQualified(manualRows,exportConfig);
+        for(const code of Object.keys(exportConfig)){
+          const signature=items=>JSON.stringify((items||[]).map(r=>[r.id,r.units]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+          if(signature(fresh[code])!==signature(exportReport?.manualQualified?.[code]))throw new Error('El archivo de ventas no coincide con el resultado conciliado. Reprocesá los dashboards.');
+        }
+        appendManualAnalysis(XLSX,book,source,manualRows,exportConfig,exportSucursal);
+      };
+      onReconciliation({line:lineaInfo.label,quota:umbral,period:periodo,branch:getSelectedBranchLabel(),result:reconciliation,appendAnalysis,ambiguousReturns:(lastReportData?.returnReconciliation?.ambiguous || []).filter(r=>r.line===lineaCode).length});
       const reconcileButton=document.createElement('button');
       reconcileButton.type='button';
       reconcileButton.className='ccc-reconcile-action';
