@@ -1,3 +1,4 @@
+import { captureManualQualified, reconcileQualified } from './ccc-reconciliation';
 import {
   buildSellerSupervisorListFromDetailWorkbook,
   processDropsizeDashboard,
@@ -23,6 +24,7 @@ export function initClientesCalificadosDashboard(options = {}){
     getSourceFingerprint = () => "",
     loadDashboardCache = async () => null,
     saveDashboardCache = async () => {},
+    onReconciliation = () => {},
   } = options;
   const runtimeNotify = (type, message) => {
     const notifier = window.__redcomToast?.[type];
@@ -257,6 +259,7 @@ export function initClientesCalificadosDashboard(options = {}){
     function clearLocalSelections(){
       baseFile = null;
       lastReportData = null;
+      onReconciliation(null);
       pendingMix = null;
       pendingDropsize = null;
       const baseInput = document.getElementById('fileBase');
@@ -407,6 +410,7 @@ export function initClientesCalificadosDashboard(options = {}){
           periodo,
           lineasDetectadas,
           selectedLineaCode,
+          manualQualified: captureManualQualified(rowsByLine, LINEAS),
         };
         stage('sales_processing');
         // Render once after the existing hierarchy sanitizer has run.
@@ -1754,6 +1758,14 @@ export function initClientesCalificadosDashboard(options = {}){
           <div class="k-sub">clientes de padrón activo comparados contra su universo</div>
         </div>`;
       area.appendChild(kpiWrap);
+      const manual = lastReportData?.manualQualified?.[lineaCode];
+      const reconciliation = Array.isArray(manual) ? reconcileQualified(manual, structure, ventasPorCliente, umbral, general.logrados) : null;
+      onReconciliation({line:lineaInfo.label,quota:umbral,period:periodo,branch:getSelectedBranchLabel(),result:reconciliation});
+      const reconcileButton=document.createElement('button');
+      reconcileButton.type='button';reconcileButton.className='ghost';reconcileButton.textContent='Ver diferencias con análisis manual';
+      reconcileButton.style.marginBottom='16px';
+      reconcileButton.addEventListener('click',()=>window.dispatchEvent(new Event('ccc:open-reconciliation')));
+      area.appendChild(reconcileButton);
 
       const sucursalMix = computeSucursalMixStats(structure, articulosPorCliente, articulosPorSucursal);
       if (sucursalMix.length){

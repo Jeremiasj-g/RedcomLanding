@@ -28,6 +28,7 @@ import { useAuth } from "@/app/auth/AuthProvider";
 import DualSpinner from "@/components/ui/DualSpinner";
 import { clientesCalificadosCss } from "./clientes-calificados.css";
 import CccBrandConfigurationPanel from "./CccBrandConfigurationPanel";
+import CccReconciliationDialog, { type ReconciliationView } from "./CccReconciliationDialog";
 import {
   getBranchBrandConfig,
   type CccBranchBrandConfig,
@@ -339,12 +340,17 @@ function DashboardContent({ me }: { me: DashboardUser }) {
   const sharedPersonalDetailMetaRef = useRef<CccSharedFileMeta | null>(null);
   const brandConfigRef = useRef<CccBranchBrandConfig[]>([]);
   const [activeTab, setActiveTab] = useState<CccWorkspaceTab>("ccc");
+  const [reconciliation,setReconciliation]=useState<ReconciliationView|null>(null);
+  const [reconciliationOpen,setReconciliationOpen]=useState(false);
+  useEffect(()=>{const open=()=>setReconciliationOpen(true);window.addEventListener("ccc:open-reconciliation",open);return()=>window.removeEventListener("ccc:open-reconciliation",open);},[]);
+
   const [dropsizeView, setDropsizeView] = useState<"receipts" | "hierarchy">("receipts");
   const [pageTab, setPageTab] = useState<"home" | "config">("home");
   const [xlsxReady, setXlsxReady] = useState(false);
   const [runtimeReady, setRuntimeReady] = useState(false);
   const [availableBranches, setAvailableBranches] = useState<string[]>([]);
   const [selectedBranch, setSelectedBranch] = useState("");
+  useEffect(()=>{setReconciliationOpen(false);setReconciliation(null);},[selectedBranch]);
   const [branchesLoading, setBranchesLoading] = useState(true);
   const [clientBaseMeta, setClientBaseMeta] = useState<CccClientBaseMeta | null>(null);
   const [clientBaseLoading, setClientBaseLoading] = useState(false);
@@ -721,6 +727,7 @@ function DashboardContent({ me }: { me: DashboardUser }) {
     import("./dashboard-runtime").then(({ initClientesCalificadosDashboard }) => {
       if (cancelled || initialized.current) return;
       cleanup = initClientesCalificadosDashboard({
+        onReconciliation: setReconciliation,
         hasStoredPadron: () => Boolean(clientBaseMetaRef.current),
         hasStoredWorkspaceFile: (kind: CccWorkspaceFileKind) =>
           (kind === "sales" || kind === "dropsize_sales" || kind === "dropsize_isolated") &&
@@ -1363,6 +1370,7 @@ function DashboardContent({ me }: { me: DashboardUser }) {
             <DashboardProcessingState />
           )}
           <div id="reportArea" className={dashboardProcessing ? "hidden" : ""} />
+          <CccReconciliationDialog open={reconciliationOpen} onOpenChange={setReconciliationOpen} view={reconciliation} busy={dashboardProcessing}/>
         </section>
 
         <section

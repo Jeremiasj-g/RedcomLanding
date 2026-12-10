@@ -25,7 +25,7 @@ export type CccDashboardCache = {
 // Si cambia la forma de validar Vendedor -> Supervisor -> JDV, incrementar
 // esta versión fuerza un reprocesamiento desde los archivos fuente sin que
 // haya que borrar manualmente registros de Supabase.
-const CCC_HIERARCHY_POLICY_VERSION = "hierarchy-v2-global-fallback";
+const CCC_HIERARCHY_POLICY_VERSION = "hierarchy-v2-global-fallback-reconciliation-v1";
 
 function versionedFingerprint(sourceFingerprint: string) {
   return `${sourceFingerprint}|${CCC_HIERARCHY_POLICY_VERSION}`;
