@@ -79,6 +79,7 @@ type RedcomSelectProps = {
   value?: string;
   options: readonly RedcomSelectOption[];
   onValueChange: (value: string) => void;
+  onOpenChange?: (open: boolean) => void;
   placeholder?: string;
   disabled?: boolean;
   className?: string;
@@ -93,6 +94,7 @@ export function RedcomSelect({
   value,
   options,
   onValueChange,
+  onOpenChange,
   placeholder = "Seleccionar una opción",
   disabled = false,
   className,
@@ -108,6 +110,7 @@ export function RedcomSelect({
     <SelectPrimitive.Root
       value={value}
       onValueChange={onValueChange}
+      onOpenChange={onOpenChange}
       disabled={disabled}
     >
       <SelectPrimitive.Trigger
