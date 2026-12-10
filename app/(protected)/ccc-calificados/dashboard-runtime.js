@@ -658,6 +658,7 @@ export function initClientesCalificadosDashboard(options = {}){
           : artDescTxt;
         rows.push({
           sucursal: suc,
+          periodKey: String(r[idx.periodoDesc] ?? ''),
           cliente: String(cliente),
           clienteNombre,
           vendCod,
@@ -737,7 +738,8 @@ export function initClientesCalificadosDashboard(options = {}){
       // Al alternar el selector se consideran únicamente las ventas de la línea elegida.
       const selectedRows = rows.filter(r => r.linea === lineaCode);
       const ventasPorCliente = new Map();
-      selectedRows.forEach(r => {
+      const returnAdjustments = (lastReportData?.returnReconciliation?.adjustments || []).filter(r=>r.linea===lineaCode);
+      [...selectedRows,...returnAdjustments].forEach(r => {
         ventasPorCliente.set(r.cliente, (ventasPorCliente.get(r.cliente)||0) + r.cantidad);
       });
 
@@ -1191,9 +1193,10 @@ export function initClientesCalificadosDashboard(options = {}){
           'Unidades por caja',
           'Unidades compradas por el cliente',
         ];
-        const detailRows = rows.map(row => [
+        const detailLines = new Set(rows.map(row=>row.linea));
+        const detailRows = [...rows,...(lastReportData?.returnReconciliation?.adjustments || []).filter(r=>detailLines.has(r.linea))].map(row => [
           row.detalleCliente || `(${String(row.cliente || '').padStart(6, '0')}) ${row.clienteNombre || ''}`.trim(),
-          row.detalleVendedor || '',
+          (row.detalleVendedor || ('Vendedor '+row.vendCod)) + (row.returnAdjustment?' (ajuste devolución)':''),
           row.detalleArticulo || row.artKey || row.artDesc || '',
           row.detalleDescripcion || row.linea || '',
           Number(row.detalleCantidadConCargo) || 0,
@@ -2051,7 +2054,7 @@ export function initClientesCalificadosDashboard(options = {}){
       area.appendChild(kpiWrap);
       const manual = lastReportData?.manualQualified?.[lineaCode];
       const reconciliation = Array.isArray(manual) ? reconcileQualified(manual, structure, ventasPorCliente, umbral, general.logrados) : null;
-      onReconciliation({line:lineaInfo.label,quota:umbral,period:periodo,branch:getSelectedBranchLabel(),result:reconciliation});
+      onReconciliation({line:lineaInfo.label,quota:umbral,period:periodo,branch:getSelectedBranchLabel(),result:reconciliation,ambiguousReturns:(lastReportData?.returnReconciliation?.ambiguous || []).filter(r=>r.line===lineaCode).length});
       const reconcileButton=document.createElement('button');
       reconcileButton.type='button';
       reconcileButton.className='ccc-reconcile-action';

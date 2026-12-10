@@ -1,3 +1,4 @@
+import { reconcileExcludedReturns } from './ccc-return-adjustments';
 import {
   downloadSharedPersonalDetail,
   getSharedPersonalDetailMeta,
@@ -376,6 +377,14 @@ export async function sanitizeCccDashboardPayload<T extends any>(
     );
   }
   if (copy.reportData && typeof copy.reportData === "object") {
+    // Capture adjustments before discarding excluded sellers. Persist the
+    // separate audit rows so repeated sanitization cannot count them twice.
+    if (!copy.reportData.returnReconciliation) {
+      copy.reportData.returnReconciliation = reconcileExcludedReturns(
+        Array.isArray(copy.reportData.rows) ? copy.reportData.rows : [],
+        (row: any) => eligibleByCode(hierarchy, row?.sucursal, row?.vendCod),
+      );
+    }
     copy.reportData.rows = filterRows(copy.reportData.rows);
     if (copy.reportData.rowsByLine && typeof copy.reportData.rowsByLine === "object") {
       Object.keys(copy.reportData.rowsByLine).forEach((lineCode) => {
