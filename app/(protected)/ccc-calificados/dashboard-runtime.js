@@ -1758,14 +1758,7 @@ export function initClientesCalificadosDashboard(options = {}){
           <div class="k-sub">clientes de padrón activo comparados contra su universo</div>
         </div>`;
       area.appendChild(kpiWrap);
-      const manual = lastReportData?.manualQualified?.[lineaCode];
-      const reconciliation = Array.isArray(manual) ? reconcileQualified(manual, structure, ventasPorCliente, umbral, general.logrados) : null;
-      onReconciliation({line:lineaInfo.label,quota:umbral,period:periodo,branch:getSelectedBranchLabel(),result:reconciliation});
-      const reconcileButton=document.createElement('button');
-      reconcileButton.type='button';reconcileButton.className='ghost';reconcileButton.textContent='Ver diferencias con análisis manual';
-      reconcileButton.style.marginBottom='16px';
-      reconcileButton.addEventListener('click',()=>window.dispatchEvent(new Event('ccc:open-reconciliation')));
-      area.appendChild(reconcileButton);
+
 
       const sucursalMix = computeSucursalMixStats(structure, articulosPorCliente, articulosPorSucursal);
       if (sucursalMix.length){
@@ -2056,6 +2049,14 @@ export function initClientesCalificadosDashboard(options = {}){
         </div>
       `;
       area.appendChild(kpiWrap);
+      const manual = lastReportData?.manualQualified?.[lineaCode];
+      const reconciliation = Array.isArray(manual) ? reconcileQualified(manual, structure, ventasPorCliente, umbral, general.logrados) : null;
+      onReconciliation({line:lineaInfo.label,quota:umbral,period:periodo,branch:getSelectedBranchLabel(),result:reconciliation});
+      const reconcileButton=document.createElement('button');
+      reconcileButton.type='button';reconcileButton.className='ghost';reconcileButton.textContent='Ver diferencias con análisis manual';
+      reconcileButton.style.marginBottom='16px';
+      reconcileButton.addEventListener('click',()=>window.dispatchEvent(new Event('ccc:open-reconciliation')));
+      area.appendChild(reconcileButton);
     
       // ---- Cobertura por sucursal (suma de todos los supervisores de cada sucursal) ----
       const sucursalStats = computeSucursalStats(structure, ventasPorCliente, umbral);
