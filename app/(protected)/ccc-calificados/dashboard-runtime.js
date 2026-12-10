@@ -2053,8 +2053,10 @@ export function initClientesCalificadosDashboard(options = {}){
       const reconciliation = Array.isArray(manual) ? reconcileQualified(manual, structure, ventasPorCliente, umbral, general.logrados) : null;
       onReconciliation({line:lineaInfo.label,quota:umbral,period:periodo,branch:getSelectedBranchLabel(),result:reconciliation});
       const reconcileButton=document.createElement('button');
-      reconcileButton.type='button';reconcileButton.className='ghost';reconcileButton.textContent='Ver diferencias con análisis manual';
-      reconcileButton.style.marginBottom='16px';
+      reconcileButton.type='button';
+      reconcileButton.className='ccc-reconcile-action';
+      reconcileButton.setAttribute('aria-haspopup','dialog');
+      reconcileButton.innerHTML='<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h5"/><path d="M14 2v6h6M14 2l6 6v3"/><circle cx="16" cy="16" r="4"/><path d="m19 19 3 3"/></svg><span>Ver diferencias con análisis manual</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>';
       reconcileButton.addEventListener('click',()=>window.dispatchEvent(new Event('ccc:open-reconciliation')));
       area.appendChild(reconcileButton);
     

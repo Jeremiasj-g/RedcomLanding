@@ -100,6 +100,12 @@ export const clientesCalificadosCss = `
   .ccc-page button.primary:disabled{background:#D8D6CF;cursor:not-allowed;}
   .ccc-page button.ghost{background:transparent;color:var(--gray);border:1px solid var(--line);border-radius:8px;padding:11px 18px;font-size:13px;cursor:pointer;}
   .ccc-page button.ghost:hover{border-color:var(--red);color:var(--red);}
+  .ccc-page button.ccc-reconcile-action{display:flex;align-items:center;justify-content:center;gap:10px;min-height:46px;max-width:100%;margin:0 0 18px auto;padding:12px 18px;border:1px solid #1d4ed8;border-radius:10px;background:#1d4ed8;color:#fff;font-size:14px;font-weight:600;line-height:1.4;cursor:pointer;box-shadow:0 2px 5px rgba(29,78,216,.16);transition:background-color .2s,border-color .2s,box-shadow .2s;}
+  .ccc-page button.ccc-reconcile-action svg{flex-shrink:0;}
+  .ccc-page button.ccc-reconcile-action:hover{background:#1e40af;border-color:#1e40af;box-shadow:0 3px 8px rgba(29,78,216,.22);}
+  .ccc-page button.ccc-reconcile-action:focus-visible{outline:3px solid #93c5fd;outline-offset:3px;}
+  @media(max-width:640px){.ccc-page button.ccc-reconcile-action{width:100%;margin-left:0;}}
+  @media(prefers-reduced-motion:reduce){.ccc-page button.ccc-reconcile-action{transition:none;}}
   .ccc-page .status{font-size:12.5px;color:var(--grayL);}
   .ccc-page .status.error{color:var(--red);font-weight:700;}
   .ccc-page .linea-badge{display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:8px;font-size:13px;font-weight:700;margin-bottom:14px;}
