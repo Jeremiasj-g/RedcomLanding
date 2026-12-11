@@ -179,7 +179,7 @@ class PersonnelMismatchError extends Error {
  names:string[];
  constructor(names:string[]){super('Hay vendedores que no coinciden con Personal comercial.');this.name='PersonnelMismatchError';this.names=names;}
 }
-function parseReport(matrix:(string|number|boolean|null)[][],personnel:Person[]):{rows:Daily[];issues:ReportIssue[]}{
+function parseReport(matrix:(string|number|boolean|null)[][],personnel:Person[],importBranch:string):{rows:Daily[];issues:ReportIssue[]}{
  const byName=new Map<string,Person[]>();
  const allByName=new Map<string,Person[]>();
  for(const person of personnel){
@@ -190,13 +190,27 @@ function parseReport(matrix:(string|number|boolean|null)[][],personnel:Person[])
  }
  const header=matrix.findIndex(row=>norm(row?.[7])==='SECTOR'&&norm(row?.[8])==='FECHA'&&norm(row?.[9])==='VISITADO');
  if(header<0)throw new Error('No se encontraron las columnas H: Sector, I: Fecha y J: Visitado.');
+ // Preserve automatic cross-branch imports for unique names. For homonyms,
+ // only use the selected branch if the file does not identify a different branch.
+ const knownBranches=new Set<string>();
+ for(const row of matrix.slice(header+1)){
+  if(!normalizeDate(row?.[8])||!['SI','NO'].includes(norm(row?.[9])))continue;
+  const matches=byName.get(norm(row?.[7]))??[];
+  const branches=new Set(matches.map(person=>norm(person.branch)).filter(Boolean));
+  if(branches.size===1)knownBranches.add([...branches][0]);
+ }
  const result=new Map<string,Daily>();
  const issues=new Map<string,ReportIssue>();
  for(const row of matrix.slice(header+1)){
   const name=clean(row?.[7]),date=normalizeDate(row?.[8]),status=norm(row?.[9]);
   if(!name||!date||!['SI','NO'].includes(status))continue;
   const matches=byName.get(norm(name))??[];
-  const teams=[...new Map(matches.filter(person=>person.branch&&person.force).map(person=>[person.branch+'|'+person.force+'|'+person.id,person])).values()];
+  const candidates=[...new Map(matches.filter(person=>person.branch&&person.force).map(person=>[person.branch+'|'+person.force+'|'+person.id,person])).values()];
+  const scoped=candidates.filter(person=>norm(person.branch)===norm(importBranch));
+  const branchConflict=[...knownBranches].some(branch=>branch!==norm(importBranch));
+  // Do not guess the seller in mixed-branch files or when the selected
+  // branch conflicts with other unambiguous sellers in this file.
+  const teams=candidates.length>1&&!branchConflict?scoped:candidates;
   if(teams.length!==1){
    const key=norm(name);
    const current=issues.get(key);
@@ -408,8 +422,9 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
    if(!personnel.length)throw new PersonnelMismatchError(['No se cargó el detalle de Personal comercial']);
    const parsed:Daily[]=[];
    const issues:ImportIssue[]=[];
+   const importBranch=branchScope?.branch??selectedBranch;
    for(const file of nextFiles){
-    const result=parseReport(await readFirstWorksheet(file),personnel);
+    const result=parseReport(await readFirstWorksheet(file),personnel,importBranch);
     parsed.push(...result.rows);
     issues.push(...result.issues.map(issue=>({...issue,file:file.name})));
    }
