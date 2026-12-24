@@ -1,6 +1,6 @@
 # Visibilidad de Proyectos
 La autorización del módulo se conserva como primer requisito. Las políticas RLS son la fuente de verdad.
-- Proyectos: general (usuarios autorizados al módulo), sucursales seleccionadas, privado (creador/propietario, miembros, admin y JDV).
+- Proyectos: general (usuarios autorizados al módulo), sucursales seleccionadas (todas las autorizaciones de `user_branches`, no solo la sucursal principal del perfil), privado (creador/propietario, miembros, admin y JDV).
 - Tareas: todo el proyecto, responsables (también creador, propietario del proyecto, admin y JDV).
 - Grupos del checklist: toda la tarea o solo responsables del grupo más responsables de administración (creador de la tarea, propietario/creador del proyecto, admin/JDV).
 - Los registros anteriores conservan su visibilidad anterior hasta que se configuren explícitamente. No se migran asignaciones históricas ni se conceden nuevos permisos de módulo. Los roles generales conservan sus acciones actuales dentro de los registros visibles; no se crean roles personalizados de gestión por participante.
@@ -10,7 +10,7 @@ La autorización del módulo se conserva como primer requisito. Las políticas R
 - Los grupos del sistema actual son grupos internos de checklist, no contenedores de tareas del proyecto.
 
 ## Publicación y pruebas
-Aplicar la migración `20261224_project_visibility.sql` antes de desplegar el frontend, verificar su registro y comprobar los casos con usuarios reales de prueba. Las pruebas automatizadas utilizan PostgreSQL en memoria con un esquema mínimo que representa las relaciones y políticas (no son una copia integral de producción). Para ejecutar sin añadir dependencias de runtime al proyecto:
+Aplicar las migraciones `20261224_project_visibility.sql` y `20261224_project_visibility_authorized_branches.sql` en ese orden antes de desplegar el frontend, verificar su registro y comprobar los casos con usuarios reales de prueba. Las pruebas automatizadas utilizan PostgreSQL en memoria con un esquema mínimo que representa las relaciones y políticas (no son una copia integral de producción). Para ejecutar sin añadir dependencias de runtime al proyecto:
 ```sh
 TMP_TEST=$(mktemp -d)
 npm install --prefix "$TMP_TEST" --no-save @electric-sql/pglite
