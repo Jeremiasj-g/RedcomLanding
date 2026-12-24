@@ -47,6 +47,7 @@ type Props = {
   onOpenTask: (task: ProjectTaskWithAssignees) => void;
   onMoveTask: (move: KanbanMove) => Promise<void> | void;
   movingTaskId?: number | null;
+  canEditTask?: (task: ProjectTaskWithAssignees) => boolean;
 };
 
 type ColumnConfig = {
@@ -160,6 +161,7 @@ export default function ProjectKanbanBoard({
   onOpenTask,
   onMoveTask,
   movingTaskId = null,
+  canEditTask = task => !task.is_locked,
 }: Props) {
   const [activeTask, setActiveTask] =
     useState<ProjectTaskWithAssignees | null>(null);
@@ -245,6 +247,7 @@ export default function ProjectKanbanBoard({
               tasks={grouped.get(column.status) ?? []}
               onOpenTask={onOpenTask}
               movingTaskId={movingTaskId}
+              canEditTask={canEditTask}
             />
           ))}
         </div>
@@ -266,11 +269,13 @@ function KanbanColumn({
   tasks,
   onOpenTask,
   movingTaskId,
+  canEditTask,
 }: {
   config: ColumnConfig;
   tasks: ProjectTaskWithAssignees[];
   onOpenTask: (task: ProjectTaskWithAssignees) => void;
   movingTaskId: number | null;
+  canEditTask: (task: ProjectTaskWithAssignees) => boolean;
 }) {
   const { setNodeRef, isOver } = useDroppable({
     id: `column-${config.status}`,
@@ -323,6 +328,7 @@ function KanbanColumn({
               task={task}
               onOpen={() => onOpenTask(task)}
               moving={movingTaskId === task.id}
+              readOnly={!canEditTask(task)}
             />
           ))}
 
@@ -356,10 +362,12 @@ function SortableKanbanCard({
   task,
   onOpen,
   moving,
+  readOnly,
 }: {
   task: ProjectTaskWithAssignees;
   onOpen: () => void;
   moving: boolean;
+  readOnly: boolean;
 }) {
   const locked = Boolean(task.is_locked);
 
@@ -372,7 +380,7 @@ function SortableKanbanCard({
     isDragging,
   } = useSortable({
     id: `task-${task.id}`,
-    disabled: locked || moving,
+    disabled: locked || moving || readOnly,
     data: {
       type: "task",
       task,
@@ -399,7 +407,7 @@ function SortableKanbanCard({
         moving={moving}
         dragging={isDragging}
         dragProps={
-          locked
+          locked || readOnly
             ? undefined
             : {
                 ...attributes,

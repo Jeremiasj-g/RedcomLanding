@@ -17,6 +17,7 @@ export type ProjectTaskWorkspaceTodoGroup = {
   name: string;
   priority: ProjectTaskWorkspaceGroupPriority;
   assignee_ids?: string[];
+  visibility?: 'task' | 'assigned';
 };
 
 export type ProjectTaskWorkspaceLink = {
@@ -41,11 +42,7 @@ export type ProjectTaskWorkspace = {
 export async function fetchTaskWorkspace(
   taskId: number,
 ): Promise<ProjectTaskWorkspace | null> {
-  const { data, error } = await supabase
-    .from('project_task_workspace')
-    .select('*')
-    .eq('task_id', taskId)
-    .maybeSingle();
+  const { data, error } = await supabase.rpc('read_project_task_workspace', { tid: taskId });
 
   if (error) {
     // si el error es "no rows" lo maneja maybeSingle; otros errores sí
@@ -64,22 +61,11 @@ export async function upsertTaskWorkspace(params: {
   resourceLinks: ProjectTaskWorkspaceLink[];
   updatedBy?: string | null;
 }): Promise<ProjectTaskWorkspace> {
-  const { taskId, todos, todoGroups, resourceLinks, updatedBy } = params;
+  const { taskId, todos, todoGroups, resourceLinks } = params;
 
-  const { data, error } = await supabase
-    .from('project_task_workspace')
-    .upsert(
-      {
-        task_id: taskId,
-        todos,
-        todo_groups: todoGroups,
-        resource_links: resourceLinks,
-        updated_by: updatedBy ?? null,
-      },
-      { onConflict: 'task_id' },
-    )
-    .select('*')
-    .single();
+  const { data, error } = await supabase.rpc('save_project_task_workspace', {
+    tid: taskId, items: todos, groups: todoGroups, links: resourceLinks,
+  });
 
   if (error) {
     console.error('Error upserting task workspace', error);
@@ -92,6 +78,8 @@ export async function upsertTaskWorkspace(params: {
 
 export type AppRole = 'admin' | 'jdv' | 'supervisor' | 'vendedor' | string;
 
+export type ProjectTaskVisibility = 'legacy' | 'project' | 'assigned';
+
 export type ProjectTaskStatus =
   | 'not_started'
   | 'in_progress'
@@ -103,6 +91,7 @@ export type ProjectTaskPriority = 'low' | 'medium' | 'high';
 export type ProjectTaskRow = {
   id: number;
   title: string;
+  visibility: ProjectTaskVisibility;
   description: string | null;
   summary: string | null;
   status: ProjectTaskStatus;
@@ -231,8 +220,8 @@ export async function lockOverdueProjectTasks(): Promise<number> {
  * - otros roles (supervisor, etc): solo tareas donde está asignado
  */
 export async function fetchProjectTasksForUser(
-  currentUserId: string,
-  role: AppRole,
+  _currentUserId: string,
+  _role: AppRole,
 ): Promise<ProjectTaskWithAssignees[]> {
   try {
     await lockOverdueProjectTasks();
@@ -242,47 +231,12 @@ export async function fetchProjectTasksForUser(
     console.warn('Could not sync overdue project tasks before fetch', error);
   }
 
-  let taskRows: ProjectTaskRow[] = [];
-
-  if (['admin', 'jdv', 'supervisor'].includes(role)) {
-    // Admin ve todo
-    const { data, error } = await supabase
-      .from('project_tasks')
-      .select('*')
-      .order('project', { ascending: true })
-      .order('due_date', { ascending: true })
-      .order('id', { ascending: true });
-
-    if (error) throw error;
-    taskRows = (data ?? []) as ProjectTaskRow[];
-  } else {
-    // Supervisor / otros: solo tareas donde está asignado
-    const { data: assignees, error: assigneesError } = await supabase
-      .from('project_task_assignees')
-      .select('task_id')
-      .eq('user_id', currentUserId);
-
-    if (assigneesError) throw assigneesError;
-
-    const taskIds = Array.from(
-      new Set((assignees ?? []).map((a) => a.task_id as number)),
-    );
-
-    if (taskIds.length === 0) {
-      return [];
-    }
-
-    const { data, error } = await supabase
-      .from('project_tasks')
-      .select('*')
-      .in('id', taskIds)
-      .order('project', { ascending: true })
-      .order('due_date', { ascending: true })
-      .order('id', { ascending: true });
-
-    if (error) throw error;
-    taskRows = (data ?? []) as ProjectTaskRow[];
-  }
+  // The database applies project and task visibility for every role.
+  const { data, error } = await supabase.from('project_tasks').select('*')
+    .order('project', { ascending: true }).order('due_date', { ascending: true })
+    .order('id', { ascending: true });
+  if (error) throw error;
+  const taskRows = (data ?? []) as ProjectTaskRow[];
 
   if (taskRows.length === 0) return [];
 
@@ -329,6 +283,7 @@ export async function fetchProjectTasksForUser(
  * ──────────────────────────────────────────── */
 
 export type CreateProjectTaskInput = {
+  visibility?: Exclude<ProjectTaskVisibility, 'legacy'>;
   title: string;
   project: string;
   project_id?: number | null;
@@ -350,6 +305,7 @@ export async function createProjectTask(
     .from('project_tasks')
     .insert({
       title: input.title.trim(),
+      visibility: input.visibility ?? 'assigned',
       project: input.project.trim(),
       project_id: input.project_id ?? null,
       description: input.description ?? null,
@@ -423,6 +379,7 @@ export async function createProjectTask(
 }
 
 export type UpdateProjectTaskInput = Partial<{
+  visibility: ProjectTaskVisibility;
   title: string;
   project: string;
   project_id: number | null;

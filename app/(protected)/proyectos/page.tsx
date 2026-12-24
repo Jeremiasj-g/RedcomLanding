@@ -28,6 +28,7 @@ import {
   deleteProjectTask,
   type ProjectTaskWithAssignees,
   type ProjectTaskStatus,
+  type ProjectTaskVisibility,
   type ProjectTaskPriority,
   type AssigneeOption,
 } from '@/lib/projectTasks';
@@ -208,6 +209,7 @@ export default function ProyectosPage() {
   const [creating, setCreating] = useState(false);
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
+  const [newVisibility, setNewVisibility] = useState<Exclude<ProjectTaskVisibility, 'legacy'>>('assigned');
   const [newSummary, setNewSummary] = useState('');
   const [newProjectId, setNewProjectId] = useState('');
   const [newDueDate, setNewDueDate] = useState(''); // yyyy-mm-dd
@@ -241,6 +243,8 @@ export default function ProyectosPage() {
   const isAdmin = ['admin', 'jdv', 'supervisor'].includes(me?.role ?? '');
   const canManage = isAdmin;
   const canCreateTask = canManage;
+  const canEditTask = (task: ProjectTaskWithAssignees) =>
+    !task.is_locked && (canManage || task.created_by === me?.id || task.assignees.some(a => a.user_id === me?.id));
   const todayIso = localTodayIso();
 
   const closeAllPopovers = () => {
@@ -301,6 +305,27 @@ export default function ProyectosPage() {
     };
 
     load();
+  }, [me]);
+
+  // On returning to the tab, revalidate permissions without resetting filters.
+  useEffect(() => {
+    if (!me) return;
+    let active = true;
+    const refreshVisibility = async () => {
+      try {
+        const [visibleTasks, visibleProjects] = await Promise.all([
+          fetchProjectTasksForUser(me.id, me.role), fetchProjectsForUser(me.id, me.role),
+        ]);
+        if (!active) return;
+        setTasks(visibleTasks);
+        setProjects(visibleProjects);
+        setSelectedTask(current => current && !visibleTasks.some(t => t.id === current.id) ? null : current);
+      } catch (error) {
+        console.error('Error revalidating project visibility', error);
+      }
+    };
+    window.addEventListener('focus', refreshVisibility);
+    return () => { active = false; window.removeEventListener('focus', refreshVisibility); };
   }, [me]);
 
   // Mantiene la UI sincronizada si la página queda abierta al pasar
@@ -538,6 +563,7 @@ export default function ProyectosPage() {
 
       const payload = {
         title: cleanTitle,
+        visibility: newVisibility,
         project: selectedProject.name,
         project_id: selectedProject.id,
         summary: cleanSummary || null,
@@ -550,6 +576,7 @@ export default function ProyectosPage() {
       const created = await createProjectTask(me.id, payload);
       setTasks((prev) => [created, ...prev]);
       setNewTitle('');
+      setNewVisibility('assigned');
       setNewSummary('');
       setNewDueDate('');
       setQuickCreateOpen(false);
@@ -579,7 +606,7 @@ export default function ProyectosPage() {
     task: ProjectTaskWithAssignees,
     status: ProjectTaskStatus,
   ) => {
-    if ((task as any).is_locked) return;
+    if (!canEditTask(task)) return;
 
     try {
       const updatedRow = await updateProjectTask(task.id, { status });
@@ -606,7 +633,7 @@ export default function ProyectosPage() {
     targetStatus: ProjectTaskStatus;
     overTaskId: number | null;
   }) => {
-    if (task.is_locked || movingTaskId === task.id) return;
+    if (!canEditTask(task) || movingTaskId === task.id) return;
 
     const originalTask = task;
 
@@ -691,7 +718,7 @@ export default function ProyectosPage() {
     task: ProjectTaskWithAssignees,
     priority: ProjectTaskPriority,
   ) => {
-    if ((task as any).is_locked) return;
+    if (!canEditTask(task)) return;
 
     try {
       const updatedRow = await updateProjectTask(task.id, { priority });
@@ -898,6 +925,7 @@ export default function ProyectosPage() {
               projects={isAdmin&&filters.branch!=='all'?projects.filter(p=>[p.owner_id,...p.members.map(m=>m.user_id)].some(id=>Boolean(id)&&userBranches[id!]===filters.branch)):projects}
               tasks={isAdmin&&filters.branch!=='all'?hydratedTasks.filter(t=>t.assignees.some(a=>userBranches[a.user_id]===filters.branch)):hydratedTasks}
               currentUserId={me.id}
+              currentUserRole={me.role}
               canManage={canManage}
               onProjectCreated={(project) =>
                 setProjects((current) =>
@@ -977,7 +1005,7 @@ export default function ProyectosPage() {
                   <span className="text-xs font-normal text-white/[0.58]">Sin empezar · Prioridad media</span>
                 </div>
 
-                <div className="grid gap-3 p-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,.8fr)_210px_auto] xl:items-end">
+                <div className="grid gap-3 p-5 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,.8fr)_minmax(0,.8fr)_180px_auto] xl:items-end">
                   <div className="space-y-2">
                     <input
                       value={newTitle}
@@ -1011,6 +1039,9 @@ export default function ProyectosPage() {
                     aria-label="Proyecto de la nueva tarea"
                   />
 
+                  <RedcomSelect value={newVisibility} surface="dark" aria-label="Visibilidad de la nueva tarea"
+                    onValueChange={value => setNewVisibility(value as Exclude<ProjectTaskVisibility, 'legacy'>)}
+                    options={[{value:'assigned',label:'Solo responsables'}, {value:'project',label:'Todo el proyecto'}]} />
                   <RedcomDatePicker
                     value={newDueDate}
                     onChange={setNewDueDate}
@@ -1099,6 +1130,7 @@ export default function ProyectosPage() {
                 movingTaskId={movingTaskId}
                 onOpenTask={setSelectedTask}
                 onMoveTask={handleKanbanMove}
+                canEditTask={canEditTask}
               />
             ) : (
 
@@ -1176,7 +1208,7 @@ export default function ProyectosPage() {
                                   surface="dark"
                                   accent="indigo"
                                   triggerTone={getStatusTone(task.status)}
-                                  disabled={isLocked}
+                                  disabled={!canEditTask(task)}
                                   className="h-9 rounded-[12px] text-xs"
                                   onValueChange={(next) =>
                                     void handleChangeStatus(task, next as ProjectTaskStatus)
@@ -1195,7 +1227,7 @@ export default function ProyectosPage() {
                                   surface="dark"
                                   accent="teal"
                                   triggerTone={getPriorityTone(task.priority)}
-                                  disabled={isLocked}
+                                  disabled={!canEditTask(task)}
                                   className="h-9 rounded-[12px] text-xs"
                                   onValueChange={(next) =>
                                     void handleChangePriority(task, next as ProjectTaskPriority)

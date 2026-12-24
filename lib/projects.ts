@@ -1,5 +1,8 @@
 import { supabase } from '@/lib/supabaseClient';
 
+export type ProjectVisibility = 'legacy' | 'general' | 'branch' | 'private';
+export type ProjectBranch = { id: number; name: string };
+
 export type ProjectStatus = 'active' | 'paused' | 'completed' | 'archived';
 
 export type ProjectRow = {
@@ -7,6 +10,7 @@ export type ProjectRow = {
   name: string;
   description: string | null;
   status: ProjectStatus;
+  visibility: ProjectVisibility;
   owner_id: string | null;
   start_date: string | null;
   due_date: string | null;
@@ -27,9 +31,12 @@ export type ProjectWithMembers = ProjectRow & {
   owner_name: string | null;
   owner_email: string | null;
   members: ProjectMember[];
+  branch_ids: number[];
 };
 
 export type CreateProjectInput = {
+  visibility?: Exclude<ProjectVisibility, 'legacy'>;
+  branch_ids?: number[];
   name: string;
   description?: string | null;
   start_date?: string | null;
@@ -57,6 +64,16 @@ async function hydrateProjects(rows: ProjectRow[]): Promise<ProjectWithMembers[]
     .in('project_id', projectIds);
 
   if (membersError) throw membersError;
+
+  const { data: branchRows, error: branchError } = await supabase
+    .from('project_visibility_branches').select('project_id, branch_id').in('project_id', projectIds);
+  if (branchError) throw branchError;
+  const branchesByProject = new Map<number, number[]>();
+  for (const row of branchRows ?? []) {
+    const ids = branchesByProject.get(row.project_id) ?? [];
+    ids.push(row.branch_id);
+    branchesByProject.set(row.project_id, ids);
+  }
 
   const ownerIds = rows
     .map((row) => row.owner_id)
@@ -108,51 +125,20 @@ async function hydrateProjects(rows: ProjectRow[]): Promise<ProjectWithMembers[]
       owner_name: owner?.full_name ?? null,
       owner_email: owner?.email ?? null,
       members: membersByProject.get(row.id) ?? [],
+      branch_ids: branchesByProject.get(row.id) ?? [],
     };
   });
 }
 
 export async function fetchProjectsForUser(
-  currentUserId: string,
-  role: string,
+  _currentUserId: string,
+  _role: string,
 ): Promise<ProjectWithMembers[]> {
-  let rows: ProjectRow[] = [];
-
-  if (['admin', 'jdv', 'supervisor'].includes(role)) {
-    const { data, error } = await supabase
-      .from('projects')
-      .select('*')
-      .order('status', { ascending: true })
-      .order('name', { ascending: true });
-
-    if (error) throw error;
-    rows = (data ?? []) as ProjectRow[];
-  } else {
-    const { data: memberships, error: membershipsError } = await supabase
-      .from('project_members')
-      .select('project_id')
-      .eq('user_id', currentUserId);
-
-    if (membershipsError) throw membershipsError;
-
-    const projectIds = Array.from(
-      new Set((memberships ?? []).map((row: any) => Number(row.project_id))),
-    ).filter((id) => Number.isFinite(id));
-
-    if (!projectIds.length) return [];
-
-    const { data, error } = await supabase
-      .from('projects')
-      .select('*')
-      .in('id', projectIds)
-      .order('status', { ascending: true })
-      .order('name', { ascending: true });
-
-    if (error) throw error;
-    rows = (data ?? []) as ProjectRow[];
-  }
-
-  return hydrateProjects(rows);
+  // RLS is the single source of truth for the current session.
+  const { data, error } = await supabase.from('projects').select('*')
+    .order('status', { ascending: true }).order('name', { ascending: true });
+  if (error) throw error;
+  return hydrateProjects((data ?? []) as ProjectRow[]);
 }
 
 export async function createProject(
@@ -163,6 +149,19 @@ export async function createProject(
   if (!cleanName) throw new Error('El nombre del proyecto es obligatorio.');
 
   const ownerId = input.owner_id ?? currentUserId;
+  if (ownerId === currentUserId) {
+    const { data: id, error: createError } = await supabase.rpc('create_project_with_visibility', {
+      p_name: cleanName, p_description: input.description?.trim() || null,
+      p_start: input.start_date || null, p_due: input.due_date || null,
+      p_scope: input.visibility ?? 'private', p_branches: input.branch_ids ?? [],
+    });
+    if (createError) throw createError;
+    const { data, error } = await supabase.from('projects').select('*').eq('id', id).single();
+    if (error) throw error;
+    const [created] = await hydrateProjects([data as ProjectRow]);
+    return created;
+  }
+  if (input.visibility === 'branch') throw new Error('Configurá las sucursales después de asignar el propietario.');
 
   const { data, error } = await supabase
     .from('projects')
@@ -170,6 +169,7 @@ export async function createProject(
       name: cleanName,
       description: input.description?.trim() || null,
       status: 'active',
+      visibility: input.visibility ?? 'private',
       owner_id: ownerId,
       start_date: input.start_date || null,
       due_date: input.due_date || null,
@@ -266,4 +266,23 @@ export async function addProjectMembers(
   );
 
   if (error) throw error;
+}
+
+export async function fetchProjectBranches(): Promise<ProjectBranch[]> {
+  const { data, error } = await supabase.from('branches').select('id,name').order('name');
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function setProjectVisibility(
+  id: number, visibility: Exclude<ProjectVisibility, 'legacy'>, branchIds: number[],
+): Promise<ProjectWithMembers> {
+  const { error } = await supabase.rpc('set_project_visibility', {
+    pid: id, scope: visibility, branch_ids: visibility === 'branch' ? branchIds : [],
+  });
+  if (error) throw error;
+  const { data, error: readError } = await supabase.from('projects').select('*').eq('id', id).single();
+  if (readError) throw readError;
+  const [project] = await hydrateProjects([data as ProjectRow]);
+  return project;
 }

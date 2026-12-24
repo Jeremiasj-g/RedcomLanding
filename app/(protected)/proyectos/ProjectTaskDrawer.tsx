@@ -243,10 +243,13 @@ export default function ProjectTaskDrawer({
   onClose,
   onUpdated,
 }: Props) {
+  const canConfigureGroups = ['admin','jdv'].includes(currentUserRole) || task.created_by === currentUserId ||
+    projects.some(p => p.id === task.project_id && (p.created_by === currentUserId || p.owner_id === currentUserId));
   const canManage = currentUserRole === 'admin' || currentUserRole === 'jdv';
 
   // ───── FICHA IZQUIERDA ────────────────────────────────
   const [title, setTitle] = useState('');
+  const [visibility, setVisibility] = useState(task.visibility);
   const [summary, setSummary] = useState('');
   const [description, setDescription] = useState('');
   const [project, setProject] = useState('');
@@ -318,6 +321,8 @@ export default function ProjectTaskDrawer({
   const [editingTodoGroupValue, setEditingTodoGroupValue] = useState('');
   const [editingTodoGroupPriority, setEditingTodoGroupPriority] =
     useState<ProjectTaskWorkspaceGroupPriority>('medium');
+  const [newGroupVisibility, setNewGroupVisibility] = useState<'task' | 'assigned'>('task');
+  const [editingGroupVisibility, setEditingGroupVisibility] = useState<'task' | 'assigned'>('task');
   const [editingTodoGroupAssigneeIds, setEditingTodoGroupAssigneeIds] =
     useState<string[]>([]);
   const [deleteTodoGroupConfirm, setDeleteTodoGroupConfirm] = useState<{
@@ -430,6 +435,7 @@ export default function ProjectTaskDrawer({
     name: string,
     priority: ProjectTaskWorkspaceGroupPriority = 'medium',
     assigneeIds: string[] = [],
+    scope: 'task' | 'assigned' = 'task',
   ) => {
     const cleanName = name.trim();
 
@@ -464,6 +470,7 @@ export default function ProjectTaskDrawer({
           name: cleanName,
           priority,
           assignee_ids: cleanAssigneeIds,
+          visibility: scope,
         },
       ].sort((a, b) => a.name.localeCompare(b.name, 'es')),
     );
@@ -478,6 +485,7 @@ export default function ProjectTaskDrawer({
         name,
         newTodoGroupPriority,
         newTodoGroupAssigneeIds,
+        canConfigureGroups ? newGroupVisibility : 'task',
       )
     ) {
       return;
@@ -486,6 +494,7 @@ export default function ProjectTaskDrawer({
     setTodoGroupSelected(name);
     setNewTodoGroupName('');
     setNewTodoGroupPriority('medium');
+    setNewGroupVisibility('task');
     setNewTodoGroupAssigneeIds([]);
     setNewTodoGroupPanelOpen(false);
     setTodoGroupMenuOpen(false);
@@ -555,8 +564,9 @@ export default function ProjectTaskDrawer({
 
   const startEditTodoGroup = (name: string) => {
     const group = getTodoGroup(name);
-    if (!group) return;
+    if (!group || (group.visibility === 'assigned' && !canConfigureGroups)) return;
 
+    setEditingGroupVisibility(group.visibility ?? 'task');
     setEditingTodoGroupName(name);
     setEditingTodoGroupValue(group.name);
     setEditingTodoGroupPriority(group.priority);
@@ -622,6 +632,7 @@ export default function ProjectTaskDrawer({
         {
           name: nextName,
           priority: editingTodoGroupPriority,
+          visibility: canConfigureGroups ? editingGroupVisibility : 'task',
           assignee_ids: sanitizeGroupAssigneeIds(
             editingTodoGroupAssigneeIds,
           ),
@@ -836,6 +847,11 @@ export default function ProjectTaskDrawer({
               })}
             </div>
 
+            {canConfigureGroups && <div className="mt-2">
+              <RedcomSelect value={editingGroupVisibility} surface="dark" aria-label="Visibilidad del grupo"
+                onValueChange={value => setEditingGroupVisibility(value as 'task' | 'assigned')}
+                options={[{value:'task',label:'Toda la tarea'},{value:'assigned',label:'Solo responsables del grupo'}]} />
+            </div>}
             <div className="mt-3 border-t border-white/[0.06] pt-3">
               <div className="mb-2 flex items-center gap-1.5">
                 <UsersRound className="h-3.5 w-3.5 text-[#5ac8fa]" />
@@ -933,7 +949,7 @@ export default function ProjectTaskDrawer({
               </div>
             </button>
 
-            {groupName && canEditWorkspace && !isLocked ? (
+            {groupName && canEditWorkspace && !isLocked && (canConfigureGroups || getTodoGroup(groupName)?.visibility !== 'assigned') ? (
               <div className="flex items-center gap-0.5">
                 <button
                   type="button"
@@ -1134,6 +1150,7 @@ export default function ProjectTaskDrawer({
   // ───── SYNC FICHA AL CAMBIAR TAREA ───────────────────
   useEffect(() => {
     setTitle(task.title);
+    setVisibility(task.visibility);
     setSummary(task.summary ?? '');
     setDescription(task.description ?? '');
     setProject(task.project ?? '');
@@ -1226,8 +1243,9 @@ export default function ProjectTaskDrawer({
           table: 'project_task_workspace',
           filter: `task_id=eq.${task.id}`,
         },
-        (payload) => {
-          const ws: any = payload.new;
+        async (payload) => {
+          if (currentUserId && (payload.new as any)?.updated_by === currentUserId) return;
+          const ws = await fetchTaskWorkspace(task.id).catch(() => null);
           if (!ws) return;
 
           // si el update lo hizo este mismo usuario, ignoramos
@@ -1265,6 +1283,32 @@ export default function ProjectTaskDrawer({
     };
   }, [task.id, currentUserId]);
 
+  // Restricted workspace rows do not emit raw Realtime updates to partial viewers.
+  // Periodically refresh only when no local unsaved changes are present.
+  useEffect(() => {
+    if (workspaceDirty || workspaceSaving || workspaceLoading) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const ws = await fetchTaskWorkspace(task.id);
+        if (!active || !ws || !workspaceLoadedRef.current) return;
+        const snapshot = buildWorkspaceSnapshot({
+          todos: ws.todos ?? [], todoGroups: ws.todo_groups ?? [], resourceLinks: ws.resource_links ?? [],
+        });
+        if (snapshot === lastSavedSnapshotRef.current) return;
+        lastSavedSnapshotRef.current = snapshot;
+        setTodos(ws.todos ?? []);
+        setTodoGroups(ws.todo_groups ?? []);
+        setResourceLinks(ws.resource_links ?? []);
+      } catch (error) {
+        console.error('No se pudo revalidar la visibilidad del workspace', error);
+      }
+    };
+    const interval = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, 30_000);
+    window.addEventListener('focus', refresh);
+    return () => { active = false; window.clearInterval(interval); window.removeEventListener('focus', refresh); };
+  }, [task.id, workspaceDirty, workspaceSaving, workspaceLoading]);
+
   // cerrar dropdowns con ESC
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -1290,6 +1334,8 @@ export default function ProjectTaskDrawer({
     [currentUserId, selectedAssignees],
   );
 
+  const canEditDetails = !isLocked && (['admin','jdv','supervisor'].includes(currentUserRole)
+    || task.created_by === currentUserId || task.assignees.some(a => a.user_id === currentUserId));
   const canEditWorkspace = !isLocked && (canManage || isAssignee);
   const todayIso = localTodayIso();
 
@@ -1350,7 +1396,7 @@ export default function ProjectTaskDrawer({
 
   // ───── GUARDAR FICHA PRINCIPAL (botón) ───────────────
   const save = async () => {
-    if (task.is_locked) return;
+    if (!canEditDetails || loading) return;
 
     const cleanTitle = title.trim();
     const cleanSummary = summary.trim();
@@ -1401,6 +1447,7 @@ export default function ProjectTaskDrawer({
     try {
       const updatedRow = await updateProjectTask(task.id, {
         title: cleanTitle,
+        ...(visibility !== task.visibility ? { visibility } : {}),
         summary: cleanSummary || null,
         description: cleanDescription || null,
         project: selectedProject.name,
@@ -1464,7 +1511,7 @@ export default function ProjectTaskDrawer({
     const handle = setTimeout(async () => {
       try {
         setWorkspaceSaving(true);
-        await upsertTaskWorkspace({
+        const savedWorkspace = await upsertTaskWorkspace({
           taskId: task.id,
           todos,
           todoGroups,
@@ -1472,7 +1519,14 @@ export default function ProjectTaskDrawer({
           updatedBy: currentUserId,
         });
 
-        lastSavedSnapshotRef.current = currentSnapshot;
+        lastSavedSnapshotRef.current = buildWorkspaceSnapshot({
+          todos: savedWorkspace.todos ?? [], todoGroups: savedWorkspace.todo_groups ?? [], resourceLinks: savedWorkspace.resource_links ?? [],
+        });
+        // Do not overwrite a newer local edit while the save was in flight.
+        if (lastSavedSnapshotRef.current !== currentSnapshot) {
+          setTodos(current => JSON.stringify(current) === JSON.stringify(todos) ? savedWorkspace.todos ?? [] : current);
+          setTodoGroups(current => JSON.stringify(current) === JSON.stringify(todoGroups) ? savedWorkspace.todo_groups ?? [] : current);
+        }
         setWorkspaceDirty(false);
       } catch (err) {
         console.error('Error autosaving workspace', err);
@@ -1747,11 +1801,22 @@ export default function ProjectTaskDrawer({
               maxLength={160}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Nombre de la tarea"
-              disabled={isLocked}
+              disabled={!canEditDetails}
             />
 
             {/* propiedades */}
             <div className="space-y-3 border-b border-white/[0.07] pb-4 text-xs">
+              <div className="flex items-center gap-3">
+                <span className="w-24 text-[10px] font-medium uppercase text-white/65">Visibilidad</span>
+                <RedcomSelect value={visibility} surface="dark" aria-label="Visibilidad de la tarea"
+                  disabled={isLocked || !['admin','jdv','supervisor'].includes(currentUserRole)}
+                  onValueChange={value => setVisibility(value as typeof visibility)}
+                  options={[
+                    ...(task.visibility === 'legacy' ? [{ value:'legacy',label:'Acceso anterior',disabled:true }] : []),
+                    {value:'assigned',label:'Solo responsables'},
+                    {value:'project',label:'Todo el proyecto'}
+                  ]} />
+              </div>
               {/* Responsable */}
               <div className="flex items-start gap-3">
                 <span className="mt-[3px] w-24 text-[10px] font-medium uppercase tracking-[0.08em] text-white/[0.65]">
@@ -1841,10 +1906,10 @@ export default function ProjectTaskDrawer({
                   <button
                     type="button"
                     onClick={() => {
-                      if (isLocked) return;
+                      if (!canEditDetails) return;
                       setStatusMenuOpen((o) => !o);
                     }}
-                    disabled={isLocked}
+                    disabled={!canEditDetails}
                     className={`flex items-center gap-2 rounded-full px-3 py-1 text-[11px] ${currentStatusOpt.pillClass} ${
                       isLocked ? 'cursor-not-allowed opacity-70' : ''
                     }`}
@@ -1909,10 +1974,10 @@ export default function ProjectTaskDrawer({
                   <button
                     type="button"
                     onClick={() => {
-                      if (isLocked) return;
+                      if (!canEditDetails) return;
                       setPriorityMenuOpen((o) => !o);
                     }}
-                    disabled={isLocked}
+                    disabled={!canEditDetails}
                     className={`flex items-center gap-2 rounded-full px-3 py-1 text-[11px] ${currentPriorityOpt.pillClass} ${
                       isLocked ? 'cursor-not-allowed opacity-70' : ''
                     }`}
@@ -1979,7 +2044,7 @@ export default function ProjectTaskDrawer({
                     placeholder="Sin fecha"
                     accent="indigo"
                     surface="dark"
-                    disabled={isLocked}
+                    disabled={!canEditDetails}
                     className="h-9 min-w-[190px] rounded-[12px]"
                     aria-label="Fecha límite"
                   />
@@ -1991,7 +2056,7 @@ export default function ProjectTaskDrawer({
                 <span className="mt-[3px] w-24 text-[10px] font-medium uppercase tracking-[0.08em] text-white/[0.65]">
                   Proyecto
                 </span>
-                {editingProject && !isLocked ? (
+                {editingProject && canEditDetails && ['admin','jdv','supervisor'].includes(currentUserRole) ? (
                   <div className="flex flex-1 items-center gap-2">
                     <RedcomSelect
                       value={projectId}
@@ -2062,7 +2127,7 @@ export default function ProjectTaskDrawer({
                 <span className="mt-[3px] w-24 text-[10px] font-medium uppercase tracking-[0.08em] text-white/[0.65]">
                   Resumen
                 </span>
-                {editingSummary && !isLocked ? (
+                {editingSummary && canEditDetails ? (
                   <div className="flex flex-1 items-center gap-2">
                     <input
                       className={`flex-1 px-3 py-1.5 ${INPUT_BASE}`}
@@ -2126,7 +2191,7 @@ export default function ProjectTaskDrawer({
                 value={description}
                 maxLength={5000}
                 onChange={(e) => setDescription(e.target.value)}
-                disabled={isLocked}
+                disabled={!canEditDetails}
               />
             </div>
 
@@ -2134,7 +2199,7 @@ export default function ProjectTaskDrawer({
             <div className="mt-4 flex justify-end border-t border-white/[0.07] pt-3">
               <button
                 onClick={save}
-                disabled={loading || isLocked}
+                disabled={loading || !canEditDetails}
                 className={`rounded-[12px] px-4 py-2 text-sm font-medium transition ${
                   isLocked
                     ? 'cursor-not-allowed bg-white/[0.06] text-white/[0.58]'
@@ -2243,6 +2308,10 @@ export default function ProjectTaskDrawer({
                           }}
                         />
 
+                        {canConfigureGroups && <RedcomSelect value={newGroupVisibility} surface="dark"
+                          aria-label="Visibilidad del nuevo grupo"
+                          onValueChange={value => setNewGroupVisibility(value as 'task' | 'assigned')}
+                          options={[{value:'task',label:'Toda la tarea'},{value:'assigned',label:'Solo responsables del grupo'}]} />}
                         <div className="mt-2 grid grid-cols-3 gap-1.5">
                           {TODO_GROUP_PRIORITY_OPTIONS.map((option) => {
                             const selected =

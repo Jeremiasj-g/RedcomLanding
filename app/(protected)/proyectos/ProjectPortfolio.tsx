@@ -10,7 +10,7 @@ import {
   Plus,
   Users2,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { RedcomDatePicker } from "@/components/ui/redcom-date-picker";
 import { RedcomSelect } from "@/components/ui/redcom-select";
@@ -20,6 +20,10 @@ import type { ProjectTaskWithAssignees } from "@/lib/projectTasks";
 import {
   createProject,
   updateProject,
+  fetchProjectBranches,
+  setProjectVisibility,
+  type ProjectBranch,
+  type ProjectVisibility,
   type ProjectStatus,
   type ProjectWithMembers,
 } from "@/lib/projects";
@@ -28,11 +32,22 @@ type Props = {
   projects: ProjectWithMembers[];
   tasks: ProjectTaskWithAssignees[];
   currentUserId: string;
+  currentUserRole: string;
   canManage: boolean;
   onProjectCreated: (project: ProjectWithMembers) => void;
   onProjectUpdated: (project: ProjectWithMembers) => void;
   onOpenTasks: (project: ProjectWithMembers) => void;
 };
+
+const VISIBILITY_OPTIONS = [
+  { value: "general", label: "General" },
+  { value: "branch", label: "Por sucursal" },
+  { value: "private", label: "Privado" },
+] as const;
+
+function visibilityLabel(value: ProjectVisibility) {
+  return VISIBILITY_OPTIONS.find(option => option.value === value)?.label ?? "Acceso anterior";
+}
 
 const STATUS_OPTIONS: Array<{
   value: ProjectStatus;
@@ -80,6 +95,7 @@ export default function ProjectPortfolio({
   projects,
   tasks,
   currentUserId,
+  currentUserRole,
   canManage,
   onProjectCreated,
   onProjectUpdated,
@@ -92,6 +108,24 @@ export default function ProjectPortfolio({
   const [description, setDescription] = useState("");
   const [startDate, setStartDate] = useState("");
   const [dueDate, setDueDate] = useState("");
+  const [branches, setBranches] = useState<ProjectBranch[]>([]);
+  const [branchError, setBranchError] = useState(false);
+  const [editingVisibility, setEditingVisibility] = useState<number | null>(null);
+  const [visibility, setVisibility] = useState<Exclude<ProjectVisibility, 'legacy'>>('private');
+  const [branchIds, setBranchIds] = useState<number[]>([]);
+  const [savingVisibility, setSavingVisibility] = useState(false);
+  useEffect(() => {
+    let active = true;
+    fetchProjectBranches().then(rows => { if (active) setBranches(rows); })
+      .catch(() => { if (active) setBranchError(true); });
+    return () => { active = false; };
+  }, []);
+  const canConfigure = (project: ProjectWithMembers) =>
+    ['admin','jdv'].includes(currentUserRole) ||
+    project.owner_id === currentUserId || project.created_by === currentUserId;
+
+  const [createVisibility, setCreateVisibility] = useState<Exclude<ProjectVisibility, 'legacy'>>('private');
+  const [createBranchIds, setCreateBranchIds] = useState<number[]>([]);
   const todayIso = localTodayIso();
 
   const metrics = useMemo(() => {
@@ -165,9 +199,12 @@ export default function ProjectPortfolio({
     setDescription("");
     setStartDate("");
     setDueDate("");
+    setCreateVisibility("private");
+    setCreateBranchIds([]);
   };
 
   const handleCreate = async () => {
+    if (saving || (createVisibility === "branch" && (!createBranchIds.length || branchError))) return;
     const cleanName = name.trim();
     const cleanDescription = description.trim();
 
@@ -215,6 +252,8 @@ export default function ProjectPortfolio({
         description: cleanDescription,
         start_date: startDate || null,
         due_date: dueDate || null,
+        visibility: createVisibility,
+        branch_ids: createBranchIds,
       });
 
       onProjectCreated(created);
@@ -225,6 +264,21 @@ export default function ProjectPortfolio({
       notify.error(errorMessage(error, "No se pudo crear el proyecto."));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const saveVisibility = async (project: ProjectWithMembers) => {
+    if (savingVisibility || (visibility === 'branch' && (!branchIds.length || branchError))) return;
+    setSavingVisibility(true);
+    try {
+      const updated = await setProjectVisibility(project.id, visibility, branchIds);
+      onProjectUpdated(updated);
+      setEditingVisibility(null);
+      notify.success("Visibilidad actualizada.");
+    } catch (error) {
+      notify.error(errorMessage(error, "No se pudo actualizar la visibilidad."));
+    } finally {
+      setSavingVisibility(false);
     }
   };
 
@@ -289,7 +343,7 @@ export default function ProjectPortfolio({
 
       {creating ? (
         <div className="border-b border-white/[0.07] bg-white/[0.02] p-5">
-          <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_190px_190px_auto] xl:items-end">
+          <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_150px_150px_minmax(130px,1fr)_auto] xl:items-end">
             <div>
               <label className="mb-1.5 block text-[10px] font-medium uppercase tracking-[0.08em] text-white/[0.48]">
                 Nombre
@@ -352,10 +406,30 @@ export default function ProjectPortfolio({
               />
             </div>
 
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs text-white/60">Visibilidad</span>
+              <RedcomSelect value={createVisibility} surface="dark"
+                options={VISIBILITY_OPTIONS}
+                onValueChange={value => setCreateVisibility(value as Exclude<ProjectVisibility, 'legacy'>)}
+                aria-label="Visibilidad del nuevo proyecto" />
+              {createVisibility === 'branch' && (
+                <fieldset className="space-y-1 text-xs text-white/80">
+                  <legend>Sucursales autorizadas</legend>
+                  {branchError && <p role="alert">No se pudieron cargar las sucursales.</p>}
+                  {branches.map(branch => (
+                    <label key={branch.id} className="flex items-center gap-2">
+                      <input type="checkbox" disabled={saving} checked={createBranchIds.includes(branch.id)}
+                        onChange={event => setCreateBranchIds(ids => event.target.checked ? [...ids,branch.id] : ids.filter(id => id !== branch.id))}/>
+                      {branch.name}
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+            </div>
             <button
               type="button"
               onClick={handleCreate}
-              disabled={saving || !name.trim()}
+              disabled={saving || !name.trim() || (createVisibility === "branch" && (!createBranchIds.length || branchError))}
               className="inline-flex h-11 min-w-[120px] items-center justify-center gap-2 rounded-[13px] bg-[#0a84ff] px-4 text-sm font-medium text-white transition hover:bg-[#409cff] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
@@ -443,6 +517,47 @@ export default function ProjectPortfolio({
                     <div className="mt-1.5 text-[10px] font-normal text-white/[0.36]">
                       Responsable · {owner}
                     </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-white/60">
+                      <span>{visibilityLabel(project.visibility)}</span>
+                      {canConfigure(project) && editingVisibility !== project.id && (
+                        <button type="button" className="rounded px-2 py-1 text-sky-300 hover:bg-white/10 focus-visible:ring-2"
+                          disabled={savingVisibility} onClick={() => {
+                            setVisibility(project.visibility === 'legacy' ? 'private' : project.visibility);
+                            setBranchIds(project.branch_ids);
+                            setEditingVisibility(project.id);
+                          }}>Editar visibilidad</button>
+                      )}
+                    </div>
+                    {editingVisibility === project.id && (
+                      <div className="mt-2 space-y-2 rounded-lg border border-white/10 p-2">
+                        <RedcomSelect value={visibility} surface="dark" options={VISIBILITY_OPTIONS}
+                          disabled={savingVisibility} aria-label={`Visibilidad de ${project.name}`}
+                          onValueChange={value => setVisibility(value as Exclude<ProjectVisibility, 'legacy'>)} />
+                        {visibility === 'branch' && (
+                          <fieldset className="space-y-1 text-xs text-white/80">
+                            <legend>Sucursales autorizadas</legend>
+                            {branchError && <p role="alert">No se pudieron cargar las sucursales.</p>}
+                            {branches.map(branch => (
+                              <label key={branch.id} className="flex items-center gap-2">
+                                <input type="checkbox" disabled={savingVisibility}
+                                  checked={branchIds.includes(branch.id)}
+                                  onChange={event => setBranchIds(ids => event.target.checked
+                                    ? [...ids,branch.id] : ids.filter(id => id !== branch.id))}/>
+                                {branch.name}
+                              </label>
+                            ))}
+                          </fieldset>
+                        )}
+                        <div className="flex gap-2">
+                          <button type="button" disabled={savingVisibility || (visibility === 'branch' && (!branchIds.length || branchError))}
+                            className="rounded-lg bg-sky-600 px-2 py-1 text-xs text-white disabled:opacity-40"
+                            onClick={() => void saveVisibility(project)}>Guardar</button>
+                          <button type="button" disabled={savingVisibility}
+                            className="rounded-lg px-2 py-1 text-xs text-white/70"
+                            onClick={() => setEditingVisibility(null)}>Cancelar</button>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="pr-4">
