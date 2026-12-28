@@ -123,6 +123,14 @@ export function assessSellerCategory(input:SellerCategoryInput,metrics:CategoryS
   return {label:'PLAN DE MEJORA',status:'blocked',score:tiers[2]?.score??0,details:'Ningún nivel alcanza '+CATEGORY_PASS_SCORE+' puntos',tiers,gates:checks};
  return {label:eligible.label,status:'qualified',score:eligible.score,details:eligible.label+' cumple '+eligible.score+' puntos y ambas condiciones de acceso',tiers,gates:checks};
 }
+/** Oportunidad visual: alcanza el puntaje de un nivel, pero una llave verificada lo bloquea. */
+export type GateBlockedOpportunity={category:CategoryLevel;failedGates:GateAssessment['kind'][]};
+export function getGateBlockedOpportunity(assessment:CategoryAssessment):GateBlockedOpportunity|null{
+ if(assessment.status!=='blocked'||assessment.gates.some(gate=>gate.passed===null))return null;
+ const tier=assessment.tiers.find(tier=>tier.passed);
+ const failedGates=assessment.gates.filter(gate=>gate.passed===false).map(gate=>gate.kind);
+ return tier&&failedGates.length?{category:tier.label,failedGates}:null;
+}
 export type MetricScoreDetail={
  id:number;section:string;name:string;unit:string;actual:number|null;
  thresholds:{senior:number|null;semiSenior:number|null;junior:number|null;improvement:number|null};

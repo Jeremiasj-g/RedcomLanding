@@ -450,3 +450,27 @@ select {
     padding: 0;
   }
 }
+
+
+/* Señal de categoría potencial bloqueada por la llave; no representa carga. */
+.category-gate-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 34%, rgba(251, 191, 36, 0.16) 48%, transparent 62%);
+  animation: category-gate-shine 5s ease-in-out infinite;
+}
+
+@keyframes category-gate-shine {
+  0%, 42% { transform: translateX(-100%); }
+  78%, 100% { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .category-gate-shimmer::after {
+    display: none;
+    animation: none;
+  }
+}

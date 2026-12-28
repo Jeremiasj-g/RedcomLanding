@@ -3,12 +3,15 @@
 import {useCategoryColors} from '@/components/providers/CategoryColorsProvider';
 import {categoryHex} from '@/lib/categoryColors';
 import React from 'react';
+import CategoryGateOpportunityBadge from './CategoryGateOpportunityBadge';
+import type {GateBlockedOpportunity} from '@/lib/categoryReached';
 
 type Props = {
   id: string;
   vendedor: string;
   categoriaLabel: string;
   considerationNote?:string;
+  gateOpportunity?:GateBlockedOpportunity|null;
   categoriaColor: { bg: string; text: string; border: string };
 
   eficiencia: number | null;
@@ -27,6 +30,7 @@ export default function CategoriaCard({
   vendedor,
   categoriaLabel,
   considerationNote,
+  gateOpportunity,
   eficiencia,
   cobertura,
   volumen,
@@ -36,7 +40,7 @@ export default function CategoriaCard({
 }: Props) {
  const {colors:categoryColors}=useCategoryColors();
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+    <div className={'relative rounded-2xl border bg-white shadow-2xl overflow-hidden '+(gateOpportunity?'border-amber-300 category-gate-shimmer':'border-slate-200')}>
       {/* top bar */}
       <div style={{backgroundColor:categoryHex(categoryColors,categoriaLabel)}} className="h-1.5 w-full" />
 
@@ -61,6 +65,8 @@ export default function CategoriaCard({
           {/* puntito */}
           <div style={{backgroundColor:categoryHex(categoryColors,categoriaLabel)}} className="w-3 h-3 rounded-full mt-1" />
         </div>
+
+        {gateOpportunity&&<div className="mt-3"><CategoryGateOpportunityBadge opportunity={gateOpportunity}/></div>}
 
         {/* progreso + stats */}
         <div className="mt-5 grid grid-cols-[90px_1fr] gap-4 items-center">
