@@ -40,7 +40,7 @@ export default function CategoriaCard({
 }: Props) {
  const {colors:categoryColors}=useCategoryColors();
   return (
-    <div className={'relative rounded-2xl border bg-white shadow-2xl overflow-hidden '+(gateOpportunity?'border-amber-300 category-gate-shimmer':'border-slate-200')}>
+    <div className={'relative rounded-2xl border overflow-hidden '+(gateOpportunity?'category-gate-card category-gate-shimmer':'border-slate-200 bg-white shadow-2xl')}>
       {/* top bar */}
       <div style={{backgroundColor:categoryHex(categoryColors,categoriaLabel)}} className="h-1.5 w-full" />
 

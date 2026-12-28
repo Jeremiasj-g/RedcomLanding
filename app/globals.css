@@ -453,19 +453,35 @@ select {
 
 
 /* Señal de categoría potencial bloqueada por la llave; no representa carga. */
+.category-gate-card {
+  background: linear-gradient(145deg, #fffaf0 0%, #fff3d3 56%, #ffe9ae 100%);
+  border-color: #eac16a;
+  box-shadow: 0 16px 36px -10px rgba(180, 109, 12, 0.36), 0 4px 14px rgba(217, 150, 28, 0.22);
+}
+
+.category-gate-shimmer {
+  isolation: isolate;
+}
+
+/* El destello queda detrás del texto y los controles para preservar su contraste. */
+.category-gate-shimmer > * {
+  position: relative;
+  z-index: 1;
+}
+
 .category-gate-shimmer::after {
   content: '';
   position: absolute;
   inset: 0;
-  z-index: 1;
+  z-index: 0;
   pointer-events: none;
-  background: linear-gradient(110deg, transparent 34%, rgba(251, 191, 36, 0.16) 48%, transparent 62%);
-  animation: category-gate-shine 5s ease-in-out infinite;
+  background: linear-gradient(110deg, transparent 24%, rgba(251, 191, 36, 0.14) 34%, rgba(255, 224, 130, 0.65) 43%, rgba(255, 255, 255, 0.97) 49%, rgba(255, 255, 255, 0.97) 51%, rgba(255, 224, 130, 0.65) 57%, rgba(251, 191, 36, 0.14) 66%, transparent 76%);
+  animation: category-gate-shine 3.8s ease-in-out infinite;
 }
 
 @keyframes category-gate-shine {
-  0%, 42% { transform: translateX(-100%); }
-  78%, 100% { transform: translateX(100%); }
+  0%, 22% { transform: translateX(-100%); }
+  82%, 100% { transform: translateX(100%); }
 }
 
 @media (prefers-reduced-motion: reduce) {
