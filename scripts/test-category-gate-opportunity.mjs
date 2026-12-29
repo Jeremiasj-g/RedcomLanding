@@ -32,3 +32,29 @@ assert.equal(opportunity({routeHours:5},null,1,{gate_rules:{'1':{mode:'exempt'}}
 assert.equal(opportunity({routeHours:5},null,1,{gate_rules:{'1':{mode:'custom',value:5}}}),null,'personal threshold honored');
 assert.equal(opportunity({routeHours:5},null,1,{metric_rules:{'1':{weight:{mode:'custom',value:70}}}}),null,'personal weight honored');
 console.log('Category gate opportunity: 16 assertions passed.');
+
+// Verify that filtering uses the same verified opportunity object as the card.
+const filterJs=ts.transpileModule(readFileSync(new URL('../utils/categoryCardFilters.ts',import.meta.url),'utf8'),{
+ compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020},
+}).outputText;
+const {filterCategoryCards}=await import('data:text/javascript;base64,'+Buffer.from(filterJs).toString('base64'));
+const card=(id,vendedor,Supervisor,categoriaKey,gateOpportunity)=>({person:{id},vendedor,Supervisor,categoriaKey,gateOpportunity});
+const cards=[
+ card(101,'Ana Pérez','Equipo A','PLAN_MEJORA',opportunity({routeHours:5})),
+ card(102,'Bruno Díaz','Equipo B','PLAN_MEJORA',opportunity({effectiveness:85,pop:90})),
+ card(103,'Carlos Ruiz','Equipo A','PLAN_MEJORA',opportunity({routeHours:5,pop:70})),
+ card(104,'Diana Flores','Equipo A','SENIOR',opportunity()),
+ card(105,'Elena Gómez','Equipo B','PLAN_MEJORA',opportunity({routeHours:null})),
+];
+const ids=(category,query='',supervisor='ALL',source=cards)=>filterCategoryCards(source,category,query,supervisor).map(item=>item.person.id);
+assert.deepEqual(ids('POTENTIALS'),[101,102]);
+assert.deepEqual(ids('POTENTIALS','ANA'),[101]);
+assert.deepEqual(ids('POTENTIALS','102'),[102]);
+assert.deepEqual(ids('POTENTIALS','','Equipo B'),[102]);
+assert.deepEqual(ids('POTENTIALS','ANA','Equipo B'),[]);
+assert.deepEqual(ids('POTENTIALS','Carlos'),[]);
+assert.deepEqual(ids('POTENTIALS','','ALL',cards.map(item=>({...item,gateOpportunity:null}))),[]);
+assert.deepEqual(ids('ALL'),[101,102,103,104,105]);
+assert.deepEqual(ids('PLAN_MEJORA'),[101,102,103,105]);
+assert.deepEqual(ids('SENIOR'),[104]);
+console.log('Category card filtering: 10 assertions passed.');

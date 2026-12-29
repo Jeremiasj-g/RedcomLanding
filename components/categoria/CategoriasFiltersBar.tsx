@@ -2,38 +2,33 @@
 
 import React, { useMemo } from 'react';
 import { CATEGORIAS, PLAN_MEJORA, type CategoriaKey, CATEGORIA_PILL } from '@/utils/categories';
+import type {CategoryFilter} from '@/utils/categoryCardFilters';
 
 type Props = {
     query: string;
     onQueryChange: (v: string) => void;
-
-    categoria: CategoriaKey | 'ALL';
-    onCategoriaChange: (v: CategoriaKey | 'ALL') => void;
 
     supervisor: string | 'ALL';
     onSupervisorChange: (v: string | 'ALL') => void;
 
     // viene desde la data ya fetcheada (API)
     supervisors: string[]; // únicos
-};
+} & (
+    | {includePotentials:true; categoria:CategoryFilter; onCategoriaChange:(v:CategoryFilter)=>void}
+    | {includePotentials?:false; categoria:CategoriaKey|'ALL'; onCategoriaChange:(v:CategoriaKey|'ALL')=>void}
+);
 
-export default function CategoriasFiltersBar({
-    query,
-    onQueryChange,
-    categoria,
-    onCategoriaChange,
-    supervisor,
-    onSupervisorChange,
-    supervisors,
-}: Props) {
-    const categoriaPills = useMemo(() => {
+export default function CategoriasFiltersBar(props: Props) {
+    const {query,onQueryChange,categoria,onCategoriaChange,supervisor,onSupervisorChange,supervisors,includePotentials}=props;
+    const categoriaPills = useMemo<{key:CategoryFilter;label:string}[]>(() => {
         // Orden: Todas + Senior/Semi/Junior + Plan
         return [
             { key: 'ALL' as const, label: 'Todas' },
             ...CATEGORIAS.map((c) => ({ key: c.key, label: c.label })),
             { key: PLAN_MEJORA.key, label: PLAN_MEJORA.label },
+            ...(includePotentials ? [{key:'POTENTIALS' as const,label:'Potenciales'}] : []),
         ];
-    }, []);
+    }, [includePotentials]);
 
     return (
         <div className="w-full flex flex-col gap-4">
@@ -64,12 +59,20 @@ export default function CategoriasFiltersBar({
                                 active: 'bg-slate-900 text-white border-slate-900',
                                 idle: 'bg-white text-slate-700 border-slate-200 hover:border-slate-300',
                             }
-                            : CATEGORIA_PILL[p.key as CategoriaKey];
+                            : p.key === 'POTENTIALS'
+                              ? {active:'bg-amber-200 text-amber-950 border-amber-400',idle:'bg-white text-slate-700 border-slate-200 hover:border-amber-400'}
+                              : CATEGORIA_PILL[p.key];
 
                     return (
                         <button
                             key={p.key}
-                            onClick={() => onCategoriaChange(p.key as any)}
+                            type="button"
+                            aria-pressed={isActive}
+                            onClick={() => {
+                                if(p.key === 'POTENTIALS') {
+                                    if(props.includePotentials) props.onCategoriaChange(p.key);
+                                } else onCategoriaChange(p.key);
+                            }}
                             className={[
                                 'rounded-full border px-4 py-2 text-sm font-medium transition',
                                 isActive ? style.active : style.idle,

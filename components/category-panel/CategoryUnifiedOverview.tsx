@@ -18,7 +18,8 @@ import CategoriaCard from '@/components/categoria/CategoriaCard';
 import CategoryGateOpportunityBadge from '@/components/categoria/CategoryGateOpportunityBadge';
 import CategoriasFiltersBar from '@/components/categoria/CategoriasFiltersBar';
 import CategoriasSummaryCards from '@/components/categoria/CategoriasSummaryCards';
-import {getCategoriaByKey,normalizeCategoriaKey,type CategoriaKey} from '@/utils/categories';
+import {getCategoriaByKey,normalizeCategoriaKey} from '@/utils/categories';
+import {filterCategoryCards,type CategoryFilter} from '@/utils/categoryCardFilters';
 import {FilterableCategoryTable,type FilterColumn} from '@/components/category-panel/CategoryColumnFilters';
 import {fetchCategoryScaleConfig,type CategoryScaleMetric,type CategoryScaleGate} from '@/lib/categoryScale';
 import {assessSellerCategory,getGateBlockedOpportunity,gateBreakdown,scoreByCategory,categoryRank,type CategoryAssessment,type SellerCategoryInput} from '@/lib/categoryReached';
@@ -94,7 +95,7 @@ export default function CategoryUnifiedOverview({rows,projections,month,availabl
  const reducedMotion=useReducedMotion();
  useEffect(()=>{setExpandedSeller(null);},[month,search,branchScope]);
  const [cardQuery,setCardQuery]=useState('');
- const [cardCategory,setCardCategory]=useState<CategoriaKey|'ALL'>('ALL');
+ const [cardCategory,setCardCategory]=useState<CategoryFilter>('ALL');
  const [cardSupervisor,setCardSupervisor]=useState<string>('ALL');
  const [detail,setDetail]=useState<{name:string;branch:string;input:SellerCategoryInput;projectedCategory:string|null;sellerId:number;branchKey:string;row:CategoryPanelRow|null}|null>(null);
  const [scaleMetrics,setScaleMetrics]=useState<CategoryScaleMetric[]>([]);
@@ -243,17 +244,12 @@ export default function CategoryUnifiedOverview({rows,projections,month,availabl
    const scale=scaleFor(cardScope);
    const assessment=assessSellerCategory(input,scale.metrics,scale.gates,extra?.projected_category??null,considerationFor(cardScope,person.id),scale.tolerance,customScaleFor(cardScope,person.id));
    const categoriaKey=assessment.status==='pending'?'PLAN_MEJORA' as const:normalizeCategoriaKey(assessment.label);
-   return {person,row,extra,input,assessment,categoriaKey,
+   return {person,row,extra,input,assessment,categoriaKey,gateOpportunity:opportunityFor(assessment),
      vendedor:person.name,Supervisor:person.superior??'',id:cardScope+':'+person.id};
  });
  const supervisors=Array.from(new Set(categoryCards.map(c=>c.Supervisor).filter(Boolean)))
    .sort((a,b)=>a.localeCompare(b,'es'));
- const filteredCards=categoryCards.filter(card=>{
-   const query=cardQuery.trim().toLocaleLowerCase('es');
-   return (!query||(card.vendedor+' '+card.person.id).toLocaleLowerCase('es').includes(query))
-     &&(cardCategory==='ALL'||card.categoriaKey===cardCategory)
-     &&(cardSupervisor==='ALL'||card.Supervisor===cardSupervisor);
- });
+ const filteredCards=filterCategoryCards(categoryCards,cardCategory,cardQuery,cardSupervisor);
  const branchColumns:FilterColumn<(typeof sellers)[number]>[]=useMemo(()=>{
   const get=(p:(typeof sellers)[number])=>{const r=rows.find(row=>row.branchKey===branchTab&&row.sellerId===p.id);const extra=byProjection.get(branchTab+':'+p.id);const avg=stats.get(branchTab+':'+p.id);return {r,extra,avg};};
   return [
@@ -277,17 +273,17 @@ export default function CategoryUnifiedOverview({rows,projections,month,availabl
   {mode==='cards'&&branchScope?<div>
     <div className="mt-10">
      <CategoriasFiltersBar query={cardQuery} onQueryChange={setCardQuery}
-       categoria={cardCategory} onCategoriaChange={setCardCategory}
+       includePotentials categoria={cardCategory} onCategoriaChange={setCardCategory}
        supervisor={cardSupervisor} onSupervisorChange={setCardSupervisor} supervisors={supervisors}/>
     </div>
     <div className="mt-6"><CategoriasSummaryCards rows={filteredCards}/></div>
-    {filteredCards.length===0?<p className="py-16 text-center text-sm text-slate-500">No hay vendedores que coincidan con los filtros.</p>:
+    {filteredCards.length===0?<p className="py-16 text-center text-sm text-slate-500">{cardCategory==='POTENTIALS'&&!opportunityReady?'Las categorías potenciales aún no están verificadas para este mes.':'No hay vendedores que coincidan con los filtros.'}</p>:
     <div className="mt-16 grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
       {filteredCards.map(card=>{
        const category=getCategoriaByKey(card.categoriaKey);
        return <CategoriaCard key={card.id} id={String(card.person.id)}
          vendedor={card.vendedor} categoriaLabel={category.label} considerationNote={hasMonthlyRecognition(considerationFor(cardScope,card.person.id))?considerationFor(cardScope,card.person.id)?.reason:undefined}
-         gateOpportunity={opportunityFor(card.assessment)}
+         gateOpportunity={card.gateOpportunity}
          categoriaColor={category.color}
          accentColor={category.color.bg}
          eficiencia={card.input.efficiency} cobertura={card.input.coverage}
