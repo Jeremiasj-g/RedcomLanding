@@ -198,7 +198,9 @@ export default function CategoryPanelPage() {
     if(!kpiDraft||importingKpi)return;
     setImportingKpi(true);
     try{
-      const {error}=await supabase.from('category_kpi_projections_monthly').upsert(kpiDraft.map(entry=>({...entry,month:selectedMonth})),{onConflict:'month,branch_key,seller_id'});
+      // La fecha acompaña la importación confirmada, incluidos los vendedores ya existentes.
+      const updatedAt=new Date().toISOString();
+      const {error}=await supabase.from('category_kpi_projections_monthly').upsert(kpiDraft.map(entry=>({...entry,month:selectedMonth,updated_at:updatedAt})),{onConflict:'month,branch_key,seller_id'});
       if(error)throw error;
       projectionsCache.current.delete(selectedMonth);await reloadKpi();
       notify.success('Proyecciones guardadas para '+kpiDraft.length+' vendedores.');

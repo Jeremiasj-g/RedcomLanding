@@ -18,6 +18,8 @@ import CategoryMonthPicker from '@/components/category-panel/CategoryMonthPicker
 import CategoryUnifiedOverview from '@/components/category-panel/CategoryUnifiedOverview';
 import CategorySigoHistory from '@/components/category-panel/CategorySigoHistory';
 import CategoryScaleHero from '@/components/category-panel/CategoryScaleHero';
+import CategoryImportUpdates from '@/components/category-panel/CategoryImportUpdates';
+import {latestImportDate} from '@/lib/categoryImportDates';
 import CategoryV2ContentSkeleton from '@/components/category-panel/CategoryV2ContentSkeleton';
 import {getCategoryV2ClosureResults,countCategoryV2ElapsedDays} from '@/lib/categoryV2Closure';
 import {fetchMonthlyConsiderations,type MonthlyConsideration} from '@/lib/categoryMonthlyConsiderations';
@@ -25,9 +27,9 @@ import {AlertDialog,AlertDialogAction,AlertDialogCancel,AlertDialogContent,Alert
 
 import {fetchSellerConsiderations,type SellerConsideration} from '@/lib/categorySellerConsiderations';
 type Scope={key:string;userBranch:string;branch:string;force:string;label:string;basePath:string};
-type Daily={visit_date:string;branch:string;sales_force:string;seller_id:number|null;seller_name:string;first_visit:string|null;last_visit:string|null;corrected_start:string|null;corrected_end:string|null;reason:string|null};
+type Daily={visit_date:string;branch:string;sales_force:string;seller_id:number|null;seller_name:string;first_visit:string|null;last_visit:string|null;corrected_start:string|null;corrected_end:string|null;reason:string|null;imported_at?:string|null};
 type Person={id:number;name:string;branch:string;role:string;superior:string;force:string};
-type Snapshot={percentTolerance:number;months:string[];rows:Record<string,unknown>[];projections:KpiProjection[];daily:Daily[];personnel:Person[];metrics:CategoryScaleMetric[];gates:CategoryScaleGate[];considerations:MonthlyConsideration[];customScales:SellerConsideration[]};
+type Snapshot={percentTolerance:number;months:string[];rows:Record<string,unknown>[];projections:(KpiProjection&{updated_at?:string|null})[];daily:Daily[];personnel:Person[];metrics:CategoryScaleMetric[];gates:CategoryScaleGate[];considerations:MonthlyConsideration[];customScales:SellerConsideration[]};
 const EMPTY:Snapshot={percentTolerance:1,months:[],rows:[],projections:[],daily:[],personnel:[],metrics:[],gates:[],considerations:[],customScales:[]};
 export default function BranchCategoryV2Page({scope,children}:{scope:Scope;children?:ReactNode}){
  const pathname=usePathname();
@@ -39,6 +41,7 @@ export default function BranchCategoryV2Page({scope,children}:{scope:Scope;child
  const [visitedCategories,setVisitedCategories]=useState(false);
  const [hasScales,setHasScales]=useState(false);
  const [loadedMonth,setLoadedMonth]=useState<string|null>(null);
+ const [loadedBranch,setLoadedBranch]=useState<string|null>(null);
  const [snapshot,setSnapshot]=useState<Snapshot>(EMPTY);
  const [busy,setBusy]=useState(true);
  const [error,setError]=useState('');
@@ -108,6 +111,7 @@ export default function BranchCategoryV2Page({scope,children}:{scope:Scope;child
      setSnapshot({...result,considerations,customScales});
      setHasScales(true);
      setLoadedMonth(month);
+     setLoadedBranch(scope.key);
    }).catch(e=>{
      if(!active)return;
      setError(errorMessage(e,'No se pudieron consultar los datos de la sucursal.'));
@@ -117,6 +121,7 @@ export default function BranchCategoryV2Page({scope,children}:{scope:Scope;child
  if(authLoading||permissionsLoading)return <CategoryV2ContentSkeleton variant="permissions"/>;
  if(!ownsBranch||!canSeeCategories||(view==='horarios-sigo'&&!canManageSigo))return <AccesoDenegadoPage/>;
  const rows=snapshot.rows.map(row=>fromDbRow(row as Parameters<typeof fromDbRow>[0])) as CategoryPanelRow[];
+ const importStatus=error?'error':busy||loadedMonth!==month||loadedBranch!==scope.key?'loading':'ready';
  return <RequireAuth branches={[scope.userBranch]}>
   <main className="min-h-screen bg-[#f7f7f8] pb-16">
    <CategoryScaleHero metrics={snapshot.metrics} gates={snapshot.gates} loading={!hasScales&&busy} error={!hasScales?error:undefined}/>
@@ -124,7 +129,8 @@ export default function BranchCategoryV2Page({scope,children}:{scope:Scope;child
     <Link href={scope.basePath.replace('/categorias-v2','')} className="text-xs font-medium text-slate-500 hover:text-slate-950">← Volver a {scope.label}</Link>
     <div className="mt-5 flex flex-wrap items-start justify-between gap-4">
      <div><h1 className="text-3xl font-semibold tracking-tight text-slate-950">Categorías V 2.0 · {scope.label}</h1></div>
-     <div className="flex flex-wrap items-center justify-end gap-2">
+     <div className="flex min-w-0 flex-col items-start gap-2 sm:items-end">
+      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
       <label className="flex items-center gap-2 text-xs text-slate-600">Mes
        <CategoryMonthPicker value={month} onChange={setMonth} minMonth="2026-10" label="Mes de consulta"/>
       </label>
@@ -134,7 +140,11 @@ export default function BranchCategoryV2Page({scope,children}:{scope:Scope;child
        {closure?<CheckCircle2 className="h-4 w-4 text-emerald-600"/>:<LockKeyhole className="h-4 w-4"/>}
        {closure?'Reconfirmar cierre':'Confirmar cierre de categorías'}
       </button>}
-      {canConfirm&&closure&&<span className="w-full text-right text-[11px] text-slate-500">Confirmado · revisión {closure.revision} · {new Date(closure.confirmed_at).toLocaleDateString('es-AR')}</span>}
+      </div>
+      <CategoryImportUpdates status={importStatus}
+       sigo={importStatus==='ready'?latestImportDate(snapshot.daily.map(row=>row.imported_at)):null}
+       kpis={importStatus==='ready'?latestImportDate(snapshot.projections.map(row=>row.updated_at)):null}/>
+      {canConfirm&&closure&&<span className="text-[11px] text-slate-500 sm:text-right">Confirmado · revisión {closure.revision} · {new Date(closure.confirmed_at).toLocaleDateString('es-AR')}</span>}
      </div>
     </div>
     <nav aria-label="Secciones de Categorías V 2.0" className="mt-6 flex flex-wrap gap-2 border-b border-slate-200 pb-3">
