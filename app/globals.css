@@ -475,13 +475,17 @@ select {
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background: linear-gradient(110deg, transparent 24%, rgba(251, 191, 36, 0.14) 34%, rgba(255, 224, 130, 0.65) 43%, rgba(255, 255, 255, 0.97) 49%, rgba(255, 255, 255, 0.97) 51%, rgba(255, 224, 130, 0.65) 57%, rgba(251, 191, 36, 0.14) 66%, transparent 76%);
+  /* Tres reflejos paralelos: los laterales son más finos y de distinta longitud. */
+  background:
+    linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.85) 35%, rgba(255, 255, 255, 0.85) 65%, transparent) 36% 0 / 4% 29% no-repeat,
+    linear-gradient(90deg, transparent, rgba(255, 224, 130, 0.20) 22%, rgba(255, 255, 255, 0.96) 40%, rgba(255, 255, 255, 0.96) 60%, rgba(255, 224, 130, 0.20) 78%, transparent) 50% 0 / 14% 100% no-repeat,
+    linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.88) 35%, rgba(255, 255, 255, 0.88) 65%, transparent) 64% 0 / 5% 54% no-repeat;
   animation: category-gate-shine 3.8s ease-in-out infinite;
 }
 
 @keyframes category-gate-shine {
-  0%, 22% { transform: translateX(-100%); }
-  82%, 100% { transform: translateX(100%); }
+  0%, 22% { transform: translateX(-145%) skewX(-34deg); }
+  82%, 100% { transform: translateX(145%) skewX(-34deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
