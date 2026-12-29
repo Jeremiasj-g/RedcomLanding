@@ -600,7 +600,7 @@ export default function CategoryPanelPage() {
             </div>}
           </div>}
           {visited.has('sigo')&&<div hidden={activeTab!=='sigo'} aria-hidden={activeTab!=='sigo'}>
-            <CategorySigoHistory onMonthLockChange={setSigoMonthLocked} onDataChanged={onSigoSaved} globalSelection={{month:globalMonth,revision:globalSelection.revision}}/>
+            <CategorySigoHistory allowGeneralExport={me.role==='admin'} onMonthLockChange={setSigoMonthLocked} onDataChanged={onSigoSaved} globalSelection={{month:globalMonth,revision:globalSelection.revision}}/>
           </div>}
           {visited.has('colors')&&<div hidden={activeTab!=='colors'}><CategoryColorsTab key={resetKeys.colors??0} onDirtyChange={dirtyCallbacks.colors}/></div>}
           {visited.has('personnel')&&<div hidden={activeTab!=='personnel'}><CommercialPersonnel/></div>}

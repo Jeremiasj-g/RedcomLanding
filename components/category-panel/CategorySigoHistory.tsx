@@ -3,7 +3,8 @@
 import {useCallback,useDeferredValue,useEffect,useMemo,useRef,useState} from 'react';
 import {CalendarDays,ChevronDown,Download,FileSpreadsheet,Filter,Loader2,Save,Search,Upload,X} from 'lucide-react';
 import {readFirstWorksheet} from '@/lib/categoryPanelExcel';
-import {exportSigoMonthlyAverages} from '@/lib/exportSigoMonthlyAverages';
+import {exportSigoMonthlyAverages,exportSigoGeneralMonthlyAverages} from '@/lib/exportSigoMonthlyAverages';
+import {calculateSigoMonthlyAverages,normalizeSigoText as norm,sigoDurationSeconds as durationSeconds} from '@/lib/sigoMonthlyAverages';
 import {SIGO_REASONS} from '@/lib/categorySigoReasons';
 import {sigoHoursColor} from '@/lib/sigoHoursColor';
 import {RedcomSelect} from '@/components/ui/redcom-select';
@@ -44,7 +45,7 @@ async function loadSigoRows(month:string,team:{branch:string;force:string}):Prom
   let request=supabase.from('category_sigo_daily').select('visit_date,seller_name,seller_id,corrected_start,corrected_end,reason,comments,branch,sales_force,total_clients,visited_clients,unvisited_clients,first_visit,last_visit');
   request=request.gte('visit_date',month+'-01').lt('visit_date',nextMonth(month)+'-01');
   request=request.eq('branch',team.branch);if(team.force!=='all')request=request.eq('sales_force',team.force);
-  const {data,error}=await request.order('visit_date',{ascending:false}).order('seller_name',{ascending:true}).range(offset,offset+999);
+  const {data,error}=await request.order('visit_date',{ascending:false}).order('seller_name',{ascending:true}).order('sales_force',{ascending:true}).range(offset,offset+999);
   if(error)throw error;
   rows.push(...(data??[]));if((data??[]).length<1000)break;offset+=1000;
  }
@@ -58,7 +59,6 @@ const TEAM_CARDS=[
  {id:'obera',name:'Oberá',branch:'SUCURSAL OBERA',force:'all',category:'Local',description:'Servicios especializados para Oberá',tone:'from-[#6f168f] via-[#9215b1] to-[#de46ae]'}
 ] as const;
 const clean=(value:unknown)=>String(value??'').trim().replace(/\s+/g,' ');
-const norm=(value:unknown)=>clean(value).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
 const sameSupervisor=(assigned:string,profile:string)=>{
  const a=norm(assigned).split(' ').filter(Boolean);
  const b=norm(profile).split(' ').filter(Boolean);
@@ -84,12 +84,6 @@ const normalizeTime=(value:unknown)=>{
  const match=/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(s);
  if(!match||Number(match[1])>23||Number(match[2])>59||Number(match[3]??0)>59)return null;
  return [match[1].padStart(2,'0'),match[2],match[3]??'00'].join(':');
-};
-const durationSeconds=(start:string|null,end:string|null):number|null=>{
- if(!start||!end)return null;
- const seconds=(time:string)=>{const [h,m,s]=time.split(':').map(Number);return h*3600+m*60+s;};
- const duration=seconds(end)-seconds(start);
- return Number.isFinite(duration)&&duration>=0?duration:null;
 };
 const effectiveStart=(row:Daily)=>row.corrected_start??row.first_visit;
 const effectiveEnd=(row:Daily)=>row.corrected_end??row.last_visit;
@@ -237,7 +231,7 @@ function parseReport(matrix:(string|number|boolean|null)[][],personnel:Person[],
  return {rows:[...result.values()].sort((a,b)=>b.visit_date.localeCompare(a.visit_date)||a.seller_name.localeCompare(b.seller_name,'es')),
   issues:[...issues.values()].sort((a,b)=>a.name.localeCompare(b.name,'es'))};
 }
-export default function CategorySigoHistory({branchScope,month:externalMonth,onMonthChange,onDataChanged,globalSelection,onMonthLockChange}:{branchScope?:{branch:string;force:string;editorRole:string;editorName:string};month?:string;onMonthChange?:(month:string)=>void;onDataChanged?:()=>void;globalSelection?:{month:string;revision:number};onMonthLockChange?:(locked:boolean)=>void}={}){
+export default function CategorySigoHistory({branchScope,month:externalMonth,onMonthChange,onDataChanged,globalSelection,onMonthLockChange,allowGeneralExport=false}:{allowGeneralExport?:boolean;branchScope?:{branch:string;force:string;editorRole:string;editorName:string};month?:string;onMonthChange?:(month:string)=>void;onDataChanged?:()=>void;globalSelection?:{month:string;revision:number};onMonthLockChange?:(locked:boolean)=>void}={}){
  const [history,setHistory]=useState<Daily[]>([]);
  const historyCache=useRef(new Map<string,Daily[]>());
  const activeTeamId=useRef('masivos');
@@ -255,6 +249,9 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
  const [files,setFiles]=useState<File[]>([]);
  const [loading,setLoading]=useState(true);
  const [busy,setBusy]=useState(false);
+ const [exportingGeneral,setExportingGeneral]=useState(false);
+ const generalExportLock=useRef(false);
+ const canExportGeneral=allowGeneralExport&&!branchScope;
  const [savingCorrection,setSavingCorrection]=useState<string|null>(null);
  const [missingNames,setMissingNames]=useState<string[]>([]);
  const [importIssues,setImportIssues]=useState<ImportIssue[]>([]);
@@ -656,15 +653,25 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
  const totals=useMemo(()=>shown.reduce((a,r)=>({assigned:a.assigned+r.total_clients,visited:a.visited+r.visited_clients,missing:a.missing+r.unvisited_clients}),{assigned:0,visited:0,missing:0}),[shown]);
  const months=useMemo(()=>[...new Set([selectedMonth,...scopedData.map(item=>item.visit_date.slice(0,7))])].sort((a,b)=>b.localeCompare(a)),[scopedData,selectedMonth]);
  const effectiveMonth=months.includes(averageMonth)?averageMonth:months[0]??'';
- const monthlyAverages=useMemo(()=>{
-  const currentSellers=personnel.filter(person=>norm(person.role)==='VENDEDOR'&&person.branch===selectedBranch&&(selectedForce==='all'||person.force===selectedForce));
-  return currentSellers.map(person=>{
-   const matching=scopedData.filter(item=>item.visit_date.slice(0,7)===effectiveMonth&&item.seller_id===person.id&&norm(item.seller_name)===norm(person.name)&&item.sales_force===person.force);
-   const durations=matching.filter(item=>!item.reason).map(item=>durationSeconds(effectiveStart(item),effectiveEnd(item))).filter((seconds):seconds is number=>seconds!==null);
-   const supervisor=personnel.find(p=>norm(p.role)==='SUPERVISOR'&&norm(p.branch)===norm(person.branch)&&norm(p.name)===norm(person.superior))?.name??'—';
-   return {seller:person.name,id:person.id,supervisor,days:durations.length,daysToConsider:new Set(matching.filter(item=>Boolean(item.reason?.trim())).map(item=>item.visit_date)).size,seconds:durations.reduce((sum,seconds)=>sum+seconds,0),unvisited:matching.reduce((sum,item)=>sum+(item.unvisited_clients??0),0)};
-  }).filter(item=>item.days>0||item.daysToConsider>0||item.unvisited>0).sort((a,b)=>a.seller.localeCompare(b.seller,'es'));
- },[scopedData,effectiveMonth,personnel,selectedBranch,selectedForce]);
+ const monthlyAverages=useMemo(()=>calculateSigoMonthlyAverages(scopedData,personnel,effectiveMonth,{branch:selectedBranch,force:selectedForce}),[scopedData,effectiveMonth,personnel,selectedBranch,selectedForce]);
+ const exportGeneral=async()=>{
+  if(!canExportGeneral||generalExportLock.current||busy||preview||files.length||savingCorrection||!effectiveMonth)return;
+  const month=effectiveMonth;
+  generalExportLock.current=true;setExportingGeneral(true);
+  try{
+   const {data,error}=await supabase.from('category_commercial_personnel').select('people').eq('id',1).maybeSingle();
+   if(error)throw error;
+   const people=(data as {people?:Person[]}|null)?.people;
+   if(!Array.isArray(people)||!people.length)throw new Error('No se pudo cargar el personal comercial para la exportación general.');
+   const sheets=await Promise.all(TEAM_CARDS.map(async team=>({
+    name:team.id==='masivos'?'Corrientes Masivos':team.id==='refrigerados'?'Corrientes Refrigerados':team.name,
+    rows:calculateSigoMonthlyAverages(await loadSigoRows(month,team),people,month,team)
+   })));
+   if(!sheets.some(sheet=>sheet.rows.length)){notify.warning('No hay promedios de horarios para el mes seleccionado.');return;}
+   exportSigoGeneralMonthlyAverages(sheets,month);
+  }catch(error){notify.error(errorMessage(error,'No se pudo exportar el Excel general.'));}
+  finally{generalExportLock.current=false;setExportingGeneral(false);}
+ };
  const averageColumns=[{key:'id',label:'Cod vendedor'},{key:'supervisor',label:'Supervisor'},{key:'seller',label:'Vendedor'},{key:'average',label:'Hora promedio'},{key:'daysToConsider',label:'Días a considerar'},{key:'unvisited',label:'PDV sin visitar'}];
  const averageValue=(item:(typeof monthlyAverages)[number],key:string):string=>{
   if(key==='id')return String(item.id);
@@ -835,7 +842,9 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
       <h3 className="mt-1 text-lg font-semibold tracking-tight text-slate-900">Promedio de horarios por vendedor</h3>
       <p className="mt-1 text-[11px] text-slate-500">Promedio de Horario ruta en los días con inicio y fin registrados. Los días sin horario válido no se incluyen.</p>
      </div>
-     <div className="flex flex-wrap items-end gap-3"><button type="button" disabled={loading||busy||Boolean(preview)||!filteredAverages.length} onClick={()=>{try{exportSigoMonthlyAverages(filteredAverages,effectiveMonth,selectedBranch,selectedForce);}catch(error){notify.error(errorMessage(error,'No se pudo exportar el Excel.'));}}} className="inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-200 bg-white px-3 text-xs font-medium text-emerald-700 transition-colors duration-200 hover:bg-emerald-50 disabled:opacity-40"><Download className="h-4 w-4"/>Exportar Excel</button><label className="text-[11px] font-semibold text-slate-600">Mes
+     <div className="flex flex-wrap items-end gap-3"><button type="button" disabled={loading||busy||Boolean(preview)||!filteredAverages.length} onClick={()=>{try{exportSigoMonthlyAverages(filteredAverages,effectiveMonth,selectedBranch,selectedForce);}catch(error){notify.error(errorMessage(error,'No se pudo exportar el Excel.'));}}} className="inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-200 bg-white px-3 text-xs font-medium text-emerald-700 transition-colors duration-200 hover:bg-emerald-50 disabled:opacity-40"><Download className="h-4 w-4"/>Exportar Excel</button>
+      {canExportGeneral&&<button type="button" disabled={exportingGeneral||busy||Boolean(preview)||files.length>0||Boolean(savingCorrection)||!effectiveMonth} onClick={()=>void exportGeneral()} className="inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-medium text-emerald-800 transition-colors duration-200 hover:bg-emerald-100 disabled:opacity-40" title="Exportar todas las sucursales del mes seleccionado en un solo Excel">{exportingGeneral?<Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none"/>:<FileSpreadsheet className="h-4 w-4"/>}{exportingGeneral?'Exportando…':'Exportar general'}</button>}
+      <label className="text-[11px] font-semibold text-slate-600">Mes
       <RedcomSelect accent="neutral" aria-label="Mes de promedios" value={effectiveMonth} onValueChange={value=>{setAverageMonth(value);if(branchScope)setSelectedMonth(value);}} disabled={!months.length} options={months.map(month=>({value:month,label:monthLabel(month)}))} placeholder="Sin meses cargados" className="mt-1.5 h-10 min-w-[200px] rounded-xl text-xs"/>
      </label></div>
     </div>
