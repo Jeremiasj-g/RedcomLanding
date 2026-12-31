@@ -21,6 +21,7 @@ const cells: Array<{key: Cell; label: string; color: string}> = [
   {key: 'improvement', label: 'Plan de Mejora', color: 'bg-rose-200 text-rose-950'},
   {key: 'weight', label: 'Peso', color: 'bg-slate-100 text-slate-700'},
 ];
+const considerationHighlight = 'bg-amber-100/70';
 const baseValue = (m: CategoryScaleMetric, key: Cell) =>
   key === 'senior' ? m.seniorValue :
   key === 'semi' ? m.semiSeniorValue :
@@ -36,14 +37,14 @@ function RuleEditor({rule, inherited, onChange}: {
       <RedcomSelect aria-label="Tipo de consideración" value={mode}
         onValueChange={m=>onChange(m==='inherit'?undefined:m==='exempt'?{mode:'exempt'}:{mode:'custom',value:rule?.mode==='custom'?rule.value:0})}
         options={[{value:'inherit',label:'General'},{value:'custom',label:'Personalizado'},{value:'exempt',label:'Exento'}]}
-        className="h-9 w-full rounded-lg px-2 text-[11px]"
+        className={'h-9 w-full rounded-lg px-2 text-[11px] '+(mode!=='inherit'?'border-amber-200':'')}
       />
       {rule?.mode==='custom' ? (
         <input type="number" step="any" aria-label="Valor personalizado" value={rule.value}
           onChange={(e)=>onChange({mode:'custom',value:Number(e.target.value)})}
-          className="h-8 w-full rounded-lg border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-slate-900 outline-none"/>
+          className="h-8 w-full rounded-lg border border-amber-200 bg-white px-2 text-xs font-semibold text-slate-900 outline-none focus-visible:ring-2 focus-visible:ring-amber-300"/>
       ) : (
-        <span className="truncate text-center text-[10px] text-slate-400">{mode==='exempt'?'No se exige':inherited}</span>
+        <span className={'truncate text-center text-[10px] '+(mode==='exempt'?'text-amber-800':'text-slate-400')}>{mode==='exempt'?'No se exige':inherited}</span>
       )}
     </div>
   );
@@ -198,7 +199,7 @@ export default function SellerConsiderations({
                     </tr></thead>
                     <tbody>{metrics.map(metric=><tr key={metric.id} className="border-t border-slate-100">
                       <td className="break-words px-2 py-3"><div className="font-medium text-slate-800">{metric.metricName}</div><div className="mt-1 text-[10px] text-slate-400">{metric.sectionName}</div></td>
-                      {cells.map(cell=><td key={cell.key} className="min-w-0 border-l border-slate-100 px-1 py-2 align-top">
+                      {cells.map(cell=><td key={cell.key} className={'min-w-0 border-l border-slate-100 px-1 py-2 align-top transition-colors duration-200 motion-reduce:transition-none '+(metricRules[String(metric.id)]?.[cell.key]?considerationHighlight:'')}>
                         <RuleEditor rule={metricRules[String(metric.id)]?.[cell.key]} inherited={'General: '+(baseValue(metric,cell.key)??'—')}
                           onChange={rule=>updateMetric(metric.id,cell.key,rule)}/>
                       </td>)}
@@ -207,7 +208,7 @@ export default function SellerConsiderations({
                 </div>
                 <h4 className="mt-5 text-sm font-semibold text-slate-900">Puertas de apertura</h4>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  {gates.map(g=><div key={g.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3">
+                  {gates.map(g=><div key={g.id} className={'flex items-center justify-between gap-3 rounded-xl border p-3 transition-colors duration-200 motion-reduce:transition-none '+(gateRules[String(g.id)]?'border-amber-200 '+considerationHighlight:'border-slate-200')}>
                     <div className="text-xs font-semibold text-slate-800">{g.label}<div className="mt-1 text-[10px] text-slate-400">General: {g.valueText}</div></div>
                     <div className="w-40"><RuleEditor rule={gateRules[String(g.id)]} inherited={'General: '+g.valueText} onChange={rule=>updateGate(g.id,rule)}/></div>
                   </div>)}
