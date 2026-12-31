@@ -16,6 +16,8 @@ import {
 import { supabase } from '@/lib/supabaseClient';
 import { useAuth } from '@/app/auth/AuthProvider';
 import { useBranches } from '@/hooks/useBranches';
+import { RedcomSelect } from '@/components/ui/redcom-select';
+import { assignedVendoBranches, normalizeVendoBranch, type VendoDeviceSource } from '@/lib/vendo/activeDevices';
 import DualSpinner from '@/components/ui/DualSpinner';
 import { notify } from '@/lib/notifications';
 import { submitVendoWeb3Forms, type VendoWeb3FormsPayload } from '@/lib/vendo/web3forms';
@@ -29,7 +31,6 @@ import {
   HISTORY_PAGE_SIZE,
   INITIAL_VENDO_FORM,
   dateFormatter,
-  deviceKey,
   displayImei,
   emailStatusLabel,
   errorMessage,
@@ -44,8 +45,11 @@ type CreateResponse = { request?: VendoRequest; notificationPayload?: VendoWeb3F
 type PatchResponse = { request?: VendoRequest; error?: string };
 
 export default function AltaVendoPage() {
-  const { me } = useAuth();
-  const { branches, loading: branchesLoading, error: branchesError } = useBranches();
+  const { me, loading: authLoading } = useAuth();
+  const { branches: allBranches, loading: branchesLoading, error: branchesError } = useBranches();
+  const assignedCodes = useMemo(() => assignedVendoBranches(me?.is_active ? me.branches : []), [me]);
+  const branches = useMemo(() => allBranches.filter(branch => assignedCodes.includes(normalizeVendoBranch(branch.value))), [allBranches, assignedCodes]);
+  const deviceScope = me?.is_active && assignedCodes.length ? JSON.stringify([me.id, assignedCodes]) : '';
   const [form, setForm] = useState<VendoFormValue>(INITIAL_VENDO_FORM);
   const [requests, setRequests] = useState<VendoRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,6 +59,10 @@ export default function AltaVendoPage() {
   const [deletionReason, setDeletionReason] = useState<VendoDeletionReasonCode | ''>('');
   const [deletionNote, setDeletionNote] = useState('');
   const [sourceId, setSourceId] = useState('');
+  const [deviceResult, setDeviceResult] = useState<{ scope: string; devices: VendoDeviceSource[]; error: string | null } | null>(null);
+  const [devicesLoading, setDevicesLoading] = useState(false);
+  const [deviceRevision, setDeviceRevision] = useState(0);
+  const refreshDevices = useCallback(() => setDeviceRevision(value => value + 1), []);
   const [deviceSearch, setDeviceSearch] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [page, setPage] = useState(1);
@@ -81,33 +89,73 @@ export default function AltaVendoPage() {
     if (!me?.id) return;
     const channel = supabase.channel(`vendo-history-${me.id}`).on('postgres_changes', {
       event: '*', schema: 'public', table: 'vendo_requests', filter: `requested_by=eq.${me.id}`,
-    }, loadHistory).subscribe();
+    }, () => { void loadHistory(); refreshDevices(); }).subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [loadHistory, me?.id]);
+  }, [loadHistory, me?.id, refreshDevices]);
 
-  const activeAltas = useMemo(() => {
-    const seen = new Set<string>();
-    return requests.filter((request) => {
-      if (request.status === 'rejected' || request.deletion_requested_at) return false;
-      const key = deviceKey(request);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return request.movement_type === 'alta';
-    });
-  }, [requests]);
+  useEffect(() => {
+    if (!deviceScope) {
+      setDeviceResult(null);
+      setDevicesLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setDevicesLoading(true);
+    void (async () => {
+      try {
+        const token = (await supabase.auth.getSession()).data.session?.access_token;
+        if (!token) throw new Error('La sesión venció. Volvé a iniciar sesión.');
+        const response = await fetch('/api/vendo/requests', {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        const body = await response.json();
+        if (!response.ok || !Array.isArray(body.devices)) throw new Error(body.error || 'No se pudieron cargar las altas.');
+        if (!controller.signal.aborted) setDeviceResult({ scope: deviceScope, devices: body.devices, error: null });
+      } catch (error) {
+        if (!controller.signal.aborted) setDeviceResult({ scope: deviceScope, devices: [], error: errorMessage(error, 'No se pudieron cargar las altas.') });
+      } finally {
+        if (!controller.signal.aborted) setDevicesLoading(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [deviceScope, deviceRevision, form.movementType]);
 
+  const currentDevices = deviceResult?.scope === deviceScope ? deviceResult : null;
+  const activeAltas = useMemo(() => (currentDevices?.devices ?? []).filter(device => assignedCodes.includes(normalizeVendoBranch(device.branch_code))), [currentDevices, assignedCodes]);
   const filteredDevices = useMemo(() => {
     const query = normalizeSearch(deviceSearch);
     if (!query) return activeAltas;
-    return activeAltas.filter((request) => normalizeSearch([
-      request.first_name, request.last_name, request.vendor_email, request.phone, request.imei, request.branch_name,
+    return activeAltas.filter((device) => device.id === sourceId || normalizeSearch([
+      device.first_name, device.last_name, device.vendor_email, device.phone, device.imei, device.branch_name,
     ].join(' ')).includes(query));
-  }, [activeAltas, deviceSearch]);
+  }, [activeAltas, deviceSearch, sourceId]);
 
-  const applySource = useCallback((request: VendoRequest) => {
+  // A permission change must not leave a previous branch or device in the form.
+  useEffect(() => {
+    if (authLoading || !form.branchCode || assignedCodes.includes(form.branchCode)) return;
+    setSourceId('');
+    setDeviceSearch('');
+    setForm(current => ({ ...INITIAL_VENDO_FORM, movementType: current.movementType }));
+  }, [authLoading, assignedCodes, form.branchCode]);
+
+  const changeBranch = (branchCode: string) => {
+    if (!assignedCodes.includes(branchCode)) return;
+    setDeviceSearch('');
+    if (sourceId) {
+      setSourceId('');
+      setForm(current => ({ ...INITIAL_VENDO_FORM, branchCode, movementType: current.movementType }));
+    } else setField('branchCode', branchCode);
+  };
+
+  const applySource = useCallback((request: VendoDeviceSource) => {
+    const branchCode = normalizeVendoBranch(request.branch_code);
+    if (!assignedCodes.includes(branchCode)) return;
     setSourceId(request.id);
+    setDeviceSearch('');
     setForm({
-      branchCode: request.branch_code,
+      branchCode,
       movementType: 'baja',
       firstName: request.first_name,
       lastName: request.last_name,
@@ -116,7 +164,7 @@ export default function AltaVendoPage() {
       vendorEmail: request.vendor_email,
       reason: '',
     });
-  }, []);
+  }, [assignedCodes]);
 
   const reset = (movementType = form.movementType) => {
     setSourceId('');
@@ -131,6 +179,8 @@ export default function AltaVendoPage() {
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitting) return;
+    if (!assignedCodes.includes(form.branchCode)) { notify.warning('Seleccioná una sucursal que tengas asignada.'); return; }
     setSubmitting(true);
     try {
       const token = (await supabase.auth.getSession()).data.session?.access_token;
@@ -162,6 +212,7 @@ export default function AltaVendoPage() {
         }
       } else if (body.warning) notify.warning(body.warning);
       setRequests((current) => [created, ...current.filter((row) => row.id !== created.id)]);
+      refreshDevices();
       reset(form.movementType);
       setPage(1);
       notify.success('Solicitud registrada correctamente.');
@@ -212,6 +263,7 @@ export default function AltaVendoPage() {
       if (!response.ok || !body.request) throw new Error(body.error || 'No se pudo enviar la petición de eliminación.');
 
       setRequests((current) => current.map((row) => row.id === body.request!.id ? body.request! : row));
+      refreshDevices();
       setDeletionTarget(null);
       setDeletionReason('');
       setDeletionNote('');
@@ -251,14 +303,14 @@ export default function AltaVendoPage() {
           <div className="border-b border-slate-200 px-6 py-4"><h2 className="text-lg font-extrabold">Nueva solicitud</h2><p className="mt-1 text-sm text-slate-500">Los campos con <b className="text-red-600">*</b> son obligatorios.</p></div>
           <form onSubmit={submit} className="space-y-6 p-6">
             <div className="grid gap-4 lg:grid-cols-2">
-              <Field label="Sucursal" required><select required value={form.branchCode} disabled={branchesLoading} onChange={(e) => setField('branchCode', e.target.value)} className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm outline-none focus:border-red-500 focus:ring-4 focus:ring-red-100"><option value="">Seleccionar sucursal</option>{branches.map((branch) => <option key={branch.id} value={branch.value}>{branch.label}</option>)}</select>{branchesError && <span className="mt-2 block text-xs text-red-600">{branchesError}</span>}</Field>
+              <Field label="Sucursal" required><RedcomSelect aria-label="Sucursal" accent="neutral" value={form.branchCode} disabled={authLoading || branchesLoading || !branches.length || submitting} onValueChange={changeBranch} options={branches.map(branch => ({ value: branch.value, label: branch.label }))} placeholder={authLoading || branchesLoading ? 'Cargando sucursales…' : 'Seleccionar sucursal'} className="h-12 rounded-xl" />{branchesError ? <span className="mt-2 block text-xs text-red-600">{branchesError}</span> : !authLoading && !branchesLoading && !branches.length && <span className="mt-2 block text-xs text-slate-600">No tenés sucursales asignadas. Contactá a Administración.</span>}</Field>
               <Field label="Tipo de movimiento" required><select required value={form.movementType} onChange={(e) => { const value = e.target.value as VendoMovementType; setField('movementType', value); if (value === 'alta') reset('alta'); }} className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm outline-none focus:border-red-500 focus:ring-4 focus:ring-red-100"><option value="alta">Alta</option><option value="baja">Baja</option></select></Field>
             </div>
 
             {form.movementType === 'baja' && <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-5">
-              <div className="flex items-start justify-between gap-3"><div><h3 className="flex items-center gap-2 text-sm font-extrabold"><Power className="h-4 w-4 text-blue-700" />Seleccionar dispositivo dado de alta</h3><p className="mt-1 text-xs leading-5 text-slate-600">Buscá una solicitud anterior para completar automáticamente todos los datos.</p></div>{sourceId && <button type="button" onClick={() => reset('baja')} className="rounded-xl border border-blue-200 bg-white px-3 py-2 text-xs font-bold">Completar manualmente</button>}</div>
-              <div className="mt-4 grid gap-3 lg:grid-cols-2"><div className="relative"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={deviceSearch} onChange={(e) => setDeviceSearch(e.target.value)} placeholder="Buscar nombre, celular, correo o IMEI" className="h-11 w-full rounded-xl border border-blue-200 bg-white pl-10 pr-3 text-sm outline-none focus:ring-4 focus:ring-blue-100" /></div><select value={sourceId} onChange={(e) => { const selected = activeAltas.find((row) => row.id === e.target.value); if (selected) applySource(selected); }} className="h-11 rounded-xl border border-blue-200 bg-white px-3 text-sm"><option value="">Seleccionar alta anterior…</option>{filteredDevices.map((request) => <option key={request.id} value={request.id}>{request.first_name} {request.last_name} · {request.phone} · {displayImei(request.imei)}</option>)}</select></div>
-              {activeAltas.length === 0 && <p className="mt-3 text-xs text-slate-600">No hay dispositivos activos en tu historial; podés completar los datos manualmente.</p>}
+              <div className="flex items-start justify-between gap-3"><div><h3 className="flex items-center gap-2 text-sm font-extrabold"><Power className="h-4 w-4 text-blue-700" />Seleccionar dispositivo dado de alta</h3><p className="mt-1 text-xs leading-5 text-slate-600">Buscá un alta vigente de tus sucursales. Se completará también su sucursal automáticamente.</p></div>{sourceId && <button type="button" onClick={() => reset('baja')} className="rounded-xl border border-blue-200 bg-white px-3 py-2 text-xs font-bold">Completar manualmente</button>}</div>
+              <div className="mt-4 grid gap-3 lg:grid-cols-2"><div className="relative"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={deviceSearch} onChange={(e) => setDeviceSearch(e.target.value)} placeholder="Buscar nombre, celular, correo o IMEI" className="h-11 w-full rounded-xl border border-blue-200 bg-white pl-10 pr-3 text-sm outline-none focus:ring-4 focus:ring-blue-100" /></div><RedcomSelect aria-label="Dispositivo dado de alta" accent="neutral" value={sourceId} disabled={devicesLoading || Boolean(currentDevices?.error) || !filteredDevices.length || submitting} onValueChange={value => { const selected = filteredDevices.find(row => row.id === value); if (selected) applySource(selected); }} placeholder={devicesLoading ? 'Cargando altas…' : 'Seleccionar alta anterior…'} options={filteredDevices.map(device => ({ value: device.id, label: device.first_name + ' ' + device.last_name + ' · ' + device.branch_name + ' · ' + device.phone + ' · ' + displayImei(device.imei) }))} className="h-11 min-w-0 rounded-xl" /></div>
+              {devicesLoading || (!currentDevices && deviceScope) ? <p role="status" className="mt-3 text-xs text-slate-600">Cargando dispositivos de tus sucursales…</p> : currentDevices?.error ? <p role="alert" className="mt-3 text-xs text-red-700">{currentDevices.error} <button type="button" onClick={refreshDevices} className="underline">Reintentar</button></p> : !activeAltas.length ? <p className="mt-3 text-xs text-slate-600">No hay dispositivos activos en tus sucursales; podés completar los datos manualmente.</p> : !filteredDevices.length ? <p className="mt-3 text-xs text-slate-600">No se encontraron dispositivos para esa búsqueda.</p> : null}
             </div>}
 
             <div className="grid gap-4 md:grid-cols-2">
@@ -269,12 +321,12 @@ export default function AltaVendoPage() {
               <div className="md:col-span-2"><Field label="Correo electrónico del vendedor" required><input required type="email" maxLength={180} value={form.vendorEmail} onChange={(e) => setField('vendorEmail', e.target.value)} className="h-12 w-full rounded-xl border border-slate-300 px-3" /></Field></div>
               <div className="md:col-span-2"><Field label="Motivo del movimiento" hint="Opcional."><textarea maxLength={1000} rows={4} value={form.reason} onChange={(e) => setField('reason', e.target.value)} className="w-full rounded-xl border border-slate-300 p-3" /></Field></div>
             </div>
-            <div className="flex justify-end gap-3 border-t border-slate-100 pt-5"><button type="button" onClick={() => reset()} className="h-11 rounded-xl border border-slate-300 px-5 text-sm font-bold">Limpiar</button><button disabled={submitting || !form.branchCode} className="inline-flex h-11 items-center gap-2 rounded-xl bg-red-700 px-6 text-sm font-extrabold text-white disabled:bg-slate-300">{submitting ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <Send className="h-4 w-4" />}{submitting ? 'Registrando…' : 'Enviar solicitud'}</button></div>
+            <div className="flex justify-end gap-3 border-t border-slate-100 pt-5"><button type="button" onClick={() => reset()} className="h-11 rounded-xl border border-slate-300 px-5 text-sm font-bold">Limpiar</button><button disabled={submitting || authLoading || branchesLoading || !assignedCodes.includes(form.branchCode)} className="inline-flex h-11 items-center gap-2 rounded-xl bg-red-700 px-6 text-sm font-extrabold text-white disabled:bg-slate-300">{submitting ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <Send className="h-4 w-4" />}{submitting ? 'Registrando…' : 'Enviar solicitud'}</button></div>
           </form>
         </section>
 
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-col gap-3 border-b border-slate-200 px-6 py-4 lg:flex-row lg:items-center lg:justify-between"><div><h2 className="text-lg font-extrabold">Mi historial</h2><p className="text-sm text-slate-500">Buscá solicitudes o reutilizá un alta para darla de baja.</p></div><div className="flex gap-2"><div className="relative w-full sm:w-80"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={historySearch} onChange={(e) => setHistorySearch(e.target.value)} placeholder="Buscar en el historial…" className="h-10 w-full rounded-xl border border-slate-300 pl-10 pr-9 text-sm" />{historySearch && <button onClick={() => setHistorySearch('')} className="absolute right-2 top-1/2 -translate-y-1/2"><X className="h-4 w-4" /></button>}</div><button onClick={loadHistory} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-300 px-3 text-sm font-bold"><RefreshCw className="h-4 w-4" />Actualizar</button></div></div>
+          <div className="flex flex-col gap-3 border-b border-slate-200 px-6 py-4 lg:flex-row lg:items-center lg:justify-between"><div><h2 className="text-lg font-extrabold">Mi historial</h2><p className="text-sm text-slate-500">Buscá solicitudes o reutilizá un alta para darla de baja.</p></div><div className="flex gap-2"><div className="relative w-full sm:w-80"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={historySearch} onChange={(e) => setHistorySearch(e.target.value)} placeholder="Buscar en el historial…" className="h-10 w-full rounded-xl border border-slate-300 pl-10 pr-9 text-sm" />{historySearch && <button onClick={() => setHistorySearch('')} className="absolute right-2 top-1/2 -translate-y-1/2"><X className="h-4 w-4" /></button>}</div><button onClick={() => { void loadHistory(); refreshDevices(); }} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-300 px-3 text-sm font-bold"><RefreshCw className="h-4 w-4" />Actualizar</button></div></div>
           {loading ? <div className="grid min-h-56 place-items-center"><DualSpinner size={48} thickness={4} /></div> : filteredHistory.length === 0 ? <div className="px-6 py-14 text-center"><Smartphone className="mx-auto h-10 w-10 text-slate-300" /><p className="mt-3 font-bold text-slate-700">No hay solicitudes para mostrar.</p></div> : <>
             <div className="divide-y divide-slate-100">
               {visibleHistory.map((request) => {
@@ -299,7 +351,7 @@ export default function AltaVendoPage() {
                       )}
                     </div>
                     <div className="flex flex-wrap justify-end gap-2">
-                      {request.movement_type === 'alta' && activeAltas.some((row) => row.id === request.id) && <button onClick={() => startBaja(request)} title="Dar de baja" className="grid h-10 w-10 place-items-center rounded-xl border border-blue-200 bg-white text-blue-700 hover:bg-blue-50"><Power className="h-4 w-4" /></button>}
+                      {request.movement_type === 'alta' && !devicesLoading && activeAltas.some((row) => row.id === request.id) && <button onClick={() => startBaja(request)} title="Dar de baja" className="grid h-10 w-10 place-items-center rounded-xl border border-blue-200 bg-white text-blue-700 hover:bg-blue-50"><Power className="h-4 w-4" /></button>}
                       {deletionPending ? (
                         <button type="button" disabled className="inline-flex h-10 items-center gap-2 rounded-xl border border-red-200 bg-red-100 px-3 text-xs font-extrabold text-red-700"><Clock3 className="h-4 w-4" /> Eliminación solicitada</button>
                       ) : (

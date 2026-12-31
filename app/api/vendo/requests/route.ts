@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { buildVendoWeb3FormsPayload, getWeb3FormsAccessKey } from '@/lib/vendo/web3forms';
 import { VENDO_DELETION_REASON_CODES } from '@/lib/vendo/deletionReasons';
+import { activeVendoDevices, assignedVendoBranches, normalizeVendoBranch, type VendoDeviceMovement } from '@/lib/vendo/activeDevices';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,6 +60,7 @@ type AuthContext = {
   userId: string;
   profile: any;
   admin: SupabaseClient;
+  authClient: SupabaseClient;
 };
 
 async function getAuthContext(request: NextRequest): Promise<AuthContext | NextResponse> {
@@ -74,6 +76,7 @@ async function getAuthContext(request: NextRequest): Promise<AuthContext | NextR
   if (!token) return NextResponse.json({ error: 'Sesión no válida.' }, { status: 401 });
 
   const authClient = createClient(supabaseUrl, anonKey, {
+    global: { headers: { Authorization: 'Bearer ' + token } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
   const { data: authData, error: authError } = await authClient.auth.getUser(token);
@@ -95,7 +98,7 @@ async function getAuthContext(request: NextRequest): Promise<AuthContext | NextR
     return NextResponse.json({ error: 'Tu usuario no está habilitado.' }, { status: 403 });
   }
 
-  return { userId: authData.user.id, profile, admin };
+  return { userId: authData.user.id, profile, admin, authClient };
 }
 
 function isNextResponse(value: AuthContext | NextResponse): value is NextResponse {
@@ -107,9 +110,52 @@ function isDeletionMigrationError(error: any) {
     || /deletion_requested_|deletion_reason_|vendo_requests_deletion/i.test(error?.message ?? '');
 }
 
+async function requireVendoAccess(context: AuthContext): Promise<NextResponse | null> {
+  const { data, error } = await context.authClient.rpc('auth_can_access_module', { p_module_key: 'vendo_requests' });
+  if (error) return NextResponse.json({ error: 'No se pudo comprobar el permiso de VENDO.' }, { status: 500 });
+  return data === true ? null : NextResponse.json({ error: 'No tenés permiso para acceder a VENDO.' }, { status: 403 });
+}
+
+async function getAssignedBranches(context: AuthContext) {
+  const { data, error } = await context.admin.from('user_branches').select('branch').eq('user_id', context.userId);
+  if (error) throw error;
+  return assignedVendoBranches((data ?? []).map(row => row.branch));
+}
+
+export async function GET(request: NextRequest) {
+  const context = await getAuthContext(request);
+  if (isNextResponse(context)) return context;
+  const denied = await requireVendoAccess(context);
+  if (denied) return denied;
+  try {
+    const codes = await getAssignedBranches(context);
+    if (!codes.length) return NextResponse.json({ devices: [] }, { headers: { 'Cache-Control': 'private, no-store' } });
+    const rows: VendoDeviceMovement[] = [];
+    const pageSize = 500;
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await context.admin.from('vendo_requests')
+        .select('id,branch_code,branch_name,first_name,last_name,imei,phone,vendor_email,movement_type,status,deletion_requested_at,created_at')
+        .in('branch_code', codes)
+        .neq('status', 'rejected')
+        .is('deletion_requested_at', null)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      rows.push(...((data ?? []) as VendoDeviceMovement[]));
+      if ((data ?? []).length < pageSize) break;
+    }
+    return NextResponse.json({ devices: activeVendoDevices(rows, codes) }, { headers: { 'Cache-Control': 'private, no-store' } });
+  } catch {
+    return NextResponse.json({ error: 'No se pudieron cargar las altas de tus sucursales.' }, { status: 500 });
+  }
+}
+
 export async function POST(request: NextRequest) {
   const context = await getAuthContext(request);
   if (isNextResponse(context)) return context;
+  const denied = await requireVendoAccess(context);
+  if (denied) return denied;
 
   const parsed = requestSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -120,25 +166,29 @@ export async function POST(request: NextRequest) {
   }
 
   const { admin, profile, userId } = context;
+  const requestedBranch = normalizeVendoBranch(parsed.data.branchCode);
+  let requesterBranchNames: string[];
+  try {
+    requesterBranchNames = await getAssignedBranches(context);
+  } catch {
+    return NextResponse.json({ error: 'No se pudieron comprobar tus sucursales.' }, { status: 500 });
+  }
+  if (!requesterBranchNames.includes(requestedBranch)) {
+    return NextResponse.json({ error: 'No tenés asignada la sucursal seleccionada.' }, { status: 403 });
+  }
   const { data: branch, error: branchError } = await admin
     .from('branches')
     .select('code,name')
-    .ilike('code', parsed.data.branchCode)
+    .eq('code', requestedBranch)
     .maybeSingle();
 
   if (branchError || !branch) {
     return NextResponse.json({ error: 'La sucursal seleccionada ya no existe.' }, { status: 400 });
   }
 
-  const { data: requesterBranches } = await admin
-    .from('user_branches')
-    .select('branch')
-    .eq('user_id', userId);
-
   const createdAt = new Date().toISOString();
   const requesterName = String(profile.full_name || profile.email || 'Usuario');
   const requesterEmail = String(profile.email || '');
-  const requesterBranchNames = (requesterBranches ?? []).map((row: any) => String(row.branch));
 
   const { data: inserted, error: insertError } = await admin
     .from('vendo_requests')

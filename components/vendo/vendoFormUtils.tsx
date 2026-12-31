@@ -40,16 +40,7 @@ export function displayImei(value: unknown) {
   return String(value ?? '').trim() || 'No informado';
 }
 
-export function deviceKey(request: VendoRequest) {
-  const imei = normalizeSearch(request.imei);
-  if (imei) return `imei:${imei}`;
-
-  const email = normalizeSearch(request.vendor_email);
-  const phone = normalizeSearch(request.phone).replace(/\D/g, '');
-  const branch = normalizeSearch(request.branch_code);
-  const name = normalizeSearch(`${request.first_name} ${request.last_name}`);
-  return `vendor:${email}|${phone}|${branch}|${name}`;
-}
+export { deviceKey } from '@/lib/vendo/activeDevices';
 
 export function requestStatusBadge(request: VendoRequest) {
   if (request.status === 'accepted') {
