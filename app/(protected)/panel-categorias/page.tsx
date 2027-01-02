@@ -128,6 +128,7 @@ export default function CategoryPanelPage() {
   const globalMonth=globalSelection.month||selectedMonth;
   useEffect(()=>{if(selectedMonth)setGlobalSelection(old=>old.month?old:{...old,month:selectedMonth});},[selectedMonth]);
   const [monthlyRows,setMonthlyRows]=useState<CategoryPanelRow[]>([]);
+  const [sigoRevision,setSigoRevision]=useState(0);
   const rowsCache=useRef(new Map<string,CategoryPanelRow[]>());
   const projectionsCache=useRef(new Map<string,KpiProjection[]>());
   const monthRef=useRef(selectedMonth);monthRef.current=selectedMonth;
@@ -151,7 +152,7 @@ export default function CategoryPanelPage() {
     let active=true;setLoadingMonthly(true);setMonthlyRows([]);
     void fetchCategoryPanelMonth(selectedMonth).then(rows=>{if(active){rowsCache.current.set(selectedMonth,rows);setMonthlyRows(rows);}}).catch(error=>{if(active)notify.error(errorMessage(error,'No se pudieron cargar los KPIs mensuales.'));}).finally(()=>{if(active)setLoadingMonthly(false);});
     return()=>{active=false;};
-  },[selectedMonth,availableMonths]);
+  },[selectedMonth,availableMonths,sigoRevision]);
   const registerLegacyMonth=async()=>{
     if(!legacyMonth||registeringLegacy)return;
     setRegisteringLegacy(true);
@@ -233,11 +234,11 @@ export default function CategoryPanelPage() {
   const [scaleRevision,setScaleRevision]=useState(0);
   const [customRevision,setCustomRevision]=useState(0);
   const [monthlyRevision,setMonthlyRevision]=useState({month:'',version:0});
-  const [sigoRevision,setSigoRevision]=useState(0);
+
   const onScaleSaved=useCallback(()=>setScaleRevision(v=>v+1),[]);
   const onCustomSaved=useCallback(()=>setCustomRevision(v=>v+1),[]);
   const onMonthlySaved=useCallback((month:string)=>setMonthlyRevision(v=>({month,version:v.version+1})),[]);
-  const onSigoSaved=useCallback(()=>setSigoRevision(v=>v+1),[]);
+  const onSigoSaved=useCallback(()=>{rowsCache.current.clear();setSigoRevision(v=>v+1);},[]);
   const [pendingLeave,setPendingLeave]=useState<{kind:'tab';value:typeof activeTab}|{kind:'month'|'globalMonth';value:string}|null>(null);
   const [dirtyTabs,setDirtyTabs]=useState<Partial<Record<typeof activeTab,boolean>>>({});
   const dirtyCallbacks=useMemo(()=>Object.fromEntries((['scales','considerations','colors'] as const).map(tab=>[tab,(dirty:boolean)=>setDirtyTabs(old=>old[tab]===dirty?old:{...old,[tab]:dirty})])) as Record<'scales'|'considerations'|'colors',(dirty:boolean)=>void>,[]);
@@ -315,7 +316,20 @@ export default function CategoryPanelPage() {
     };
   }, [me, meLoading]);
 
-  const displayRows = preview?.rows ?? monthlyRows;
+  const [effectivePreview,setEffectivePreview]=useState<{source:CategoryPanelParseResult;revision:number;rows:CategoryPanelRow[]}|null>(null);
+  const [previewFailure,setPreviewFailure]=useState<CategoryPanelParseResult|null>(null);
+  const [previewRetry,setPreviewRetry]=useState(0);
+  useEffect(()=>{
+    if(!preview?.period)return;
+    setPreviewFailure(null);
+    let active=true;
+    void fetchCategoryPanelMonth(preview.period,preview.rows).then(rows=>{
+      if(active)setEffectivePreview({source:preview,revision:sigoRevision,rows});
+    }).catch(error=>{if(active){setPreviewFailure(preview);notify.error(errorMessage(error,'No se pudieron calcular los visitados de la vista previa.'));}});
+    return()=>{active=false;};
+  },[preview,sigoRevision,previewRetry]);
+  const previewReady=effectivePreview?.source===preview&&effectivePreview?.revision===sigoRevision;
+  const displayRows = preview ? (previewReady ? effectivePreview.rows : preview.rows) : monthlyRows;
   const displayMode = preview ? 'preview' : 'saved';
 
   const branchOptions = useMemo(() => {
@@ -433,13 +447,13 @@ export default function CategoryPanelPage() {
     }
     try{
       setSavingInlineKey(key);
-      const pivotChanged=['sector','sellerName','visitados','ventaDistancia','ventaPdv','visitasPlaneadas'].some(field=>
+      const pivotChanged=['sector','sellerName','ventaDistancia','ventaPdv','visitasPlaneadas'].some(field=>
         original[field as keyof CategoryPanelRow]!==next[field as keyof CategoryPanelRow]);
       const tmpChanged=original.importeFinalFacturado!==next.importeFinalFacturado||original.cntFac!==next.cntFac;
       if(pivotChanged){
         const {error}=await supabase.rpc('admin_update_category_month_seller',{
           p_month:selectedMonth,p_branch_key:original.branchKey,p_seller_id:original.sellerId,p_kind:'pivot',
-          p_values:{sector:next.sector,seller_name:next.sellerName,visitados:next.visitados,
+          p_values:{sector:next.sector,seller_name:next.sellerName,visitados:next.pivotVisitados ?? next.visitados,
             venta_distancia:next.ventaDistancia,venta_pdv:next.ventaPdv,visitas_planeadas:next.visitasPlaneadas}
         });
         if(error)throw error;
@@ -470,7 +484,7 @@ export default function CategoryPanelPage() {
       setSaving(true);
       const result = await replaceCategoryPanelCurrent(preview.rows,preview.period);
 
-      setSellerRevision(v=>v+1);setSavedRows(preview.rows);rowsCache.current.set(preview.period,preview.rows);if(selectedMonth===preview.period)setMonthlyRows(preview.rows);
+      setSellerRevision(v=>v+1);setSavedRows(preview.rows);rowsCache.current.delete(preview.period);
       await refreshMonths();
       setSelectedMonth(preview.period);
       setSavedState({
@@ -803,15 +817,17 @@ export default function CategoryPanelPage() {
                   Cargando datos actuales...
                 </div>
               </div>
+            ) : preview?.period && !previewReady ? (
+              <div className="p-8 text-center text-sm text-slate-500">{previewFailure===preview ? <>No se pudieron calcular los visitados. <button type="button" onClick={()=>setPreviewRetry(v=>v+1)} className="font-semibold text-blue-600 underline">Reintentar</button></> : "Calculando visitados con SIGO…"}</div>
             ) : displayRows.length ? (
-              <UnifiedTable
+              <><p className="px-3 pb-2 text-xs text-slate-500">Visitados = visitas planeadas − PDV sin visitar (SIGO). * Pivot provisional si no hay registros SIGO.</p><UnifiedTable
                 projections={kpiProjections}
                 rows={filteredRows}
-                editable={true}
+                editable={!preview?.period||previewReady}
                 editedKeys={editedKeys}
                 savingKey={savingInlineKey}
                 onSave={saveInlineRow}
-              />
+              /></>
             ) : (
               <div className="grid min-h-[340px] place-items-center px-6 text-center">
                 <div>
@@ -1301,7 +1317,7 @@ function UnifiedTable({
   'POP (%)','Exhibición (%)','Cobertura','Volumen','Acciones'
  ];
  const fields:{key:keyof CategoryPanelRow;numeric:boolean;decimals?:boolean}[]=[
-  {key:'sector',numeric:true},{key:'sellerName',numeric:false},{key:'visitados',numeric:true},
+  {key:'sector',numeric:true},{key:'sellerName',numeric:false},
   {key:'ventaDistancia',numeric:true},{key:'ventaPdv',numeric:true},
   {key:'visitasPlaneadas',numeric:true},{key:'importeFinalFacturado',numeric:true,decimals:true},
   {key:'cntFac',numeric:true}
@@ -1380,7 +1396,7 @@ function UnifiedTable({
       {td('Sector',edit?cellInput('sector'):integerFormatter.format(row.sector))}
       {td('N° vend.',row.sellerId,'font-medium')}
       {td('Vendedor',edit?cellInput('sellerName'):row.sellerName,'font-medium text-slate-800')}
-      {td('Visitados',edit?cellInput('visitados'):integerFormatter.format(row.visitados))}
+      {td('Visitados',<span title={row.sigoUnvisited==null?'Valor provisional del Pivot (sin datos SIGO)':'Visitas planeadas − '+row.sigoUnvisited+' PDV sin visitar (SIGO)'}>{integerFormatter.format(row.visitados)}{row.sigoUnvisited==null&&<span className="ml-0.5 text-amber-600">*</span>}</span>)}
       {td('Venta distancia',edit?cellInput('ventaDistancia'):integerFormatter.format(row.ventaDistancia))}
       {td('Venta PDV',edit?cellInput('ventaPdv'):integerFormatter.format(row.ventaPdv))}
       {td('Visitas planeadas',edit?cellInput('visitasPlaneadas'):integerFormatter.format(row.visitasPlaneadas))}

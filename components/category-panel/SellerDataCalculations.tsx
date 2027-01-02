@@ -50,7 +50,7 @@ export default function SellerDataCalculations({row,elapsedDays,projectedCategor
    <div className="mt-3 grid grid-cols-2 gap-x-6 sm:grid-cols-3">
     <Datum label="Facturación" value={currency(billing)} description="Importe final facturado"/>
     <Datum label="Total de ventas" value={integer(sales)} description="Cantidad de facturas / boletas"/>
-    <Datum label="Visitados" value={integer(visits)} description="Clientes visitados"/>
+    <Datum label="Visitados" value={integer(visits)} description={row?.sigoUnvisited!=null ? `Visitas planeadas − ${row.sigoUnvisited} PDV sin visitar (SIGO)` : row?.pivotVisitados!=null ? "Pivot provisional (sin datos SIGO)" : "Clientes visitados"}/>
     <Datum label="Visitas planeadas" value={integer(planned)} description="Objetivo de visitas"/>
     <Datum label="Venta a distancia" value={integer(distance)} description="Ventas sin PDV"/>
     <Datum label="Venta en PDV" value={integer(pdv)} description="Ventas en punto de venta"/>

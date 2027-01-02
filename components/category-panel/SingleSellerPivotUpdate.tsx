@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { FileSpreadsheet, Loader2, RefreshCw, Upload, X } from 'lucide-react';
 import { supabase } from '@/lib/supabaseClient';
+import { fetchCategoryPanelMonth } from '@/lib/categoryPanel';
 import { parseSingleSellerPivot, type CategoryPanelRow } from '@/lib/categoryPanelExcel';
 import { errorMessage, notify } from '@/lib/notifications';
 import {AlertDialog,AlertDialogContent,AlertDialogHeader,AlertDialogTitle,AlertDialogDescription,AlertDialogFooter,AlertDialogCancel,AlertDialogAction} from '@/components/ui/alert-dialog';
@@ -42,14 +43,16 @@ export default function SingleSellerPivotUpdate({ savedRows, onUpdated, month }:
         p_values:{sector:parsed.sector,seller_name:parsed.sellerName,visitados:parsed.visitados,venta_distancia:parsed.ventaDistancia,venta_pdv:parsed.ventaPdv,visitas_planeadas:parsed.visitasPlaneadas}
       });
       if(error)throw error;
-      onUpdated({...current,...parsed,partialUpdatedAt:new Date().toISOString(),partialUpdateSource:'pivot'});
+      const rows=await fetchCategoryPanelMonth(month);
+      const effective=rows.find(row=>row.branchKey===parsed.branchKey&&row.sellerId===parsed.sellerId);
+      if(effective)onUpdated(effective);
       setFile(null);setParsed(null);setConfirmOpen(false);
       notify.success('Vendedor actualizado. Se conservaron los demás registros y los datos de facturación.');
     }catch(error){notify.error(errorMessage(error,'No se pudo actualizar al vendedor.'));}
     finally{setSaving(false);}
   }
   const comparisons = current && parsed ? [
-    ['Visitados',current.visitados,parsed.visitados],
+    ['Visitados',current.visitados,current.sigoUnvisited==null?parsed.visitados:Math.max(0,parsed.visitasPlaneadas-current.sigoUnvisited)],
     ['Venta a distancia',current.ventaDistancia,parsed.ventaDistancia],
     ['Venta PDV',current.ventaPdv,parsed.ventaPdv],
     ['Visitas planeadas',current.visitasPlaneadas,parsed.visitasPlaneadas],

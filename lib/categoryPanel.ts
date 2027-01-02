@@ -14,6 +14,8 @@ type DbCategoryPanelRow = {
   seller_id: number;
   seller_name: string;
   visitados: number;
+  pivot_visitados?: number;
+  sigo_unvisited?: number | null;
   venta_distancia: number;
   venta_pdv: number;
   visitas_planeadas: number;
@@ -33,6 +35,8 @@ export function fromDbRow(row: DbCategoryPanelRow): CategoryPanelRow {
     sellerId: Number(row.seller_id),
     sellerName: row.seller_name,
     visitados: Number(row.visitados),
+    pivotVisitados: row.pivot_visitados == null ? undefined : Number(row.pivot_visitados),
+    sigoUnvisited: row.sigo_unvisited == null ? null : Number(row.sigo_unvisited),
     ventaDistancia: Number(row.venta_distancia),
     ventaPdv: Number(row.venta_pdv),
     visitasPlaneadas: Number(row.visitas_planeadas),
@@ -73,21 +77,24 @@ export async function fetchCategoryPanelCurrent(): Promise<{
   };
 }
 
-export async function replaceCategoryPanelCurrent(rows: CategoryPanelRow[],month?:string) {
-  const payload = rows.map((row) => ({
+function toImportRows(rows: CategoryPanelRow[]) {
+  return rows.map((row) => ({
     branch_key: row.branchKey,
     branch_label: row.branchLabel,
     sector: row.sector,
     seller_id: row.sellerId,
     seller_name: row.sellerName,
-    visitados: row.visitados,
+    visitados: row.pivotVisitados ?? row.visitados,
     venta_distancia: row.ventaDistancia,
     venta_pdv: row.ventaPdv,
     visitas_planeadas: row.visitasPlaneadas,
     importe_final_facturado: row.importeFinalFacturado,
     cnt_fac: row.cntFac,
   }));
+}
 
+export async function replaceCategoryPanelCurrent(rows: CategoryPanelRow[],month?:string) {
+  const payload = toImportRows(rows);
   const { data, error } = month
     ? await supabase.rpc('admin_replace_category_panel_monthly',{p_rows:payload,p_month:month})
     : await supabase.rpc('admin_replace_category_panel',{p_rows:payload});
@@ -106,10 +113,10 @@ export async function listCategoryPanelMonths():Promise<CategoryPanelMonthInfo[]
  if(error)throw error;
  return (data??[]) as CategoryPanelMonthInfo[];
 }
-export async function fetchCategoryPanelMonth(month:string):Promise<CategoryPanelRow[]>{
- const {data,error}=await supabase.from('category_panel_monthly').select('rows').eq('month',month).maybeSingle();
+export async function fetchCategoryPanelMonth(month:string, previewRows?:CategoryPanelRow[]):Promise<CategoryPanelRow[]>{
+ const {data,error}=await supabase.rpc('admin_category_effective_visit_rows',{p_month:month,...(previewRows ? {p_rows:toImportRows(previewRows)} : {})});
  if(error)throw error;
- return ((data?.rows??[]) as DbCategoryPanelRow[]).map(fromDbRow);
+ return ((data??[]) as DbCategoryPanelRow[]).map(fromDbRow);
 }
 export async function assignCurrentCategoryPanelMonth(month:string):Promise<void>{
  const {error}=await supabase.rpc('admin_register_current_category_month',{p_month:month});

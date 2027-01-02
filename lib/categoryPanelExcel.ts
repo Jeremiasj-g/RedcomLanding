@@ -12,6 +12,8 @@ export type CategoryPanelRow = {
   sellerId: number;
   sellerName: string;
   visitados: number;
+  pivotVisitados?: number;
+  sigoUnvisited?: number | null;
   ventaDistancia: number;
   ventaPdv: number;
   visitasPlaneadas: number;
