@@ -7,7 +7,7 @@ function moduleUrl(path,imports={}){
   for(const [name,url] of Object.entries(imports))code=code.replaceAll(name,url);
   return 'data:text/javascript;base64,'+Buffer.from(code).toString('base64');
 }
-const {calculateSigoMonthlyAverages}=await import(moduleUrl('lib/sigoMonthlyAverages.ts'));
+const {calculateSigoMonthlyAverages,effectiveSigoUnvisited}=await import(moduleUrl('lib/sigoMonthlyAverages.ts'));
 const {createSigoAverageWorkbook,formatExcludedDays}=await import(moduleUrl('lib/exportSigoMonthlyAverages.ts',{'@/lib/xlsxWriter':moduleUrl('lib/xlsxWriter.ts')}));
 const team={branch:'CASA CENTRAL',force:'ESQUEMA 1'};
 const person={id:7,name:'Ana Pérez',role:'VENDEDOR',superior:'Juan Gómez',...team};
@@ -20,6 +20,22 @@ const other=calculateSigoMonthlyAverages(rows,personnel,'2026-12',{branch:'SUCUR
 assert.equal(other.length,1);
 assert.equal(other[0].daysToConsider,0);
 assert.equal(other[0].unvisited,2);
+// A daily PDV consideration is independent of the schedule reason and time.
+const original=row(24,{unvisited_clients:17});
+const considered={...original,pdv_considered:true};
+const normal=row(26,{unvisited_clients:3});
+assert.equal(effectiveSigoUnvisited(considered),0);
+assert.equal(considered.unvisited_clients,17);
+assert.equal(effectiveSigoUnvisited({...considered,pdv_considered:false}),17);
+const withConsideration=calculateSigoMonthlyAverages([considered,normal],personnel,'2026-12',team);
+assert.equal(withConsideration[0].unvisited,3);
+assert.equal(withConsideration[0].days,2);
+assert.equal(withConsideration[0].daysToConsider,0);
+assert.equal(calculateSigoMonthlyAverages([original,normal],personnel,'2026-12',team)[0].unvisited,20);
+const noHours=calculateSigoMonthlyAverages([{...considered,first_visit:null,last_visit:null}],personnel,'2026-12',team);
+assert.equal(noHours.length,1);
+assert.equal(noHours[0].unvisited,0);
+assert.equal(noHours[0].days,0);
 assert.equal(formatExcludedDays(result[0].excludedDays),'No el 14, 16, 25');
 assert.equal(formatExcludedDays([]),'');
 const single=Buffer.from(await createSigoAverageWorkbook([{name:'Promedios SIGO',rows:result}]).arrayBuffer());
@@ -45,6 +61,8 @@ for(const [file,sheetCount] of [[single,1],[general,5]]){
  assert.equal([...entries.keys()].filter(key=>/worksheets\/sheet\d+\.xml$/.test(key)).length,sheetCount);
  assert.match(entries.get('xl/_rels/workbook.xml.rels'),new RegExp('Id="rId'+(sheetCount+1)+'"[^>]+styles.xml'));
 }
+const consideredFile=Buffer.from(await createSigoAverageWorkbook([{name:'Considerados',rows:withConsideration}]).arrayBuffer());
+assert.match(unzipStored(consideredFile).get('xl/worksheets/sheet1.xml'),/r="G2"[^>]*><v>3<\/v>/);
 assert.match(unzipStored(general).get('xl/worksheets/sheet2.xml'),/autoFilter ref="A1:G1"/);
 assert.match(unzipStored(general).get('xl/workbook.xml'),/name="Oberá"/);
 if(process.env.SIGO_TEST_OUTPUT){writeFileSync(process.env.SIGO_TEST_OUTPUT+'-single.xlsx',single);writeFileSync(process.env.SIGO_TEST_OUTPUT+'-general.xlsx',general);}

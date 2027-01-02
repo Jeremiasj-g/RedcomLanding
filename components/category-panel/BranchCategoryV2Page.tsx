@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import {useEffect,useState,type ReactNode} from 'react';
+import {useCallback,useEffect,useState,type ReactNode} from 'react';
 import {usePathname} from 'next/navigation';
 import {CheckCircle2,Clock3,Layers3,LockKeyhole} from 'lucide-react';
 import {useMe} from '@/hooks/useMe';
@@ -43,6 +43,8 @@ export default function BranchCategoryV2Page({scope,children}:{scope:Scope;child
  const [loadedMonth,setLoadedMonth]=useState<string|null>(null);
  const [loadedBranch,setLoadedBranch]=useState<string|null>(null);
  const [snapshot,setSnapshot]=useState<Snapshot>(EMPTY);
+ const [sigoRevision,setSigoRevision]=useState(0);
+ const onSigoChanged=useCallback(()=>setSigoRevision(value=>value+1),[]);
  const [busy,setBusy]=useState(true);
  const [error,setError]=useState('');
  const [closure,setClosure]=useState<{revision:number;confirmed_at:string}|null>(null);
@@ -117,7 +119,7 @@ export default function BranchCategoryV2Page({scope,children}:{scope:Scope;child
      setError(errorMessage(e,'No se pudieron consultar los datos de la sucursal.'));
    }).finally(()=>{if(active)setBusy(false);});
   return()=>{active=false;};
- },[scope.key,month,authLoading,permissionsLoading,canSeeCategories]);
+ },[scope.key,month,authLoading,permissionsLoading,canSeeCategories,sigoRevision]);
  if(authLoading||permissionsLoading)return <CategoryV2ContentSkeleton variant="permissions"/>;
  if(!ownsBranch||!canSeeCategories||(view==='horarios-sigo'&&!canManageSigo))return <AccesoDenegadoPage/>;
  const rows=snapshot.rows.map(row=>fromDbRow(row as Parameters<typeof fromDbRow>[0])) as CategoryPanelRow[];
@@ -153,7 +155,7 @@ export default function BranchCategoryV2Page({scope,children}:{scope:Scope;child
       {canManageSigo&&<Link scroll={false} href={scope.basePath+'/horarios-sigo'} aria-current={view==='horarios-sigo'?'page':undefined} className={'inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition-colors duration-200 '+(view==='horarios-sigo'?'border-slate-950 bg-slate-950 text-white':'border-slate-200 bg-white text-slate-600 hover:bg-slate-50')}><Clock3 className="h-4 w-4"/>Horarios SIGO</Link>}
     </nav>
     {canManageSigo&&visitedSigo&&<div hidden={view!=='horarios-sigo'} aria-hidden={view!=='horarios-sigo'}>
-      <CategorySigoHistory branchScope={{branch:scope.branch,force:scope.force,editorRole:me?.role??'',editorName:me?.full_name??''}} month={month} onMonthChange={setMonth}/>
+      <CategorySigoHistory branchScope={{branch:scope.branch,force:scope.force,editorRole:me?.role??'',editorName:me?.full_name??''}} month={month} onMonthChange={setMonth} onDataChanged={onSigoChanged} allowPdvConsiderations={canConfirm}/>
     </div>}
     {visitedCategories&&<div hidden={view==='horarios-sigo'} aria-hidden={view==='horarios-sigo'}>
       {busy&&loadedMonth!==month&&<CategoryV2ContentSkeleton variant="categories"/>}

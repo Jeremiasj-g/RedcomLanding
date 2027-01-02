@@ -1,10 +1,10 @@
 'use client';
 
 import {useCallback,useDeferredValue,useEffect,useMemo,useRef,useState} from 'react';
-import {CalendarDays,ChevronDown,Download,FileSpreadsheet,Filter,Loader2,Save,Search,Upload,X} from 'lucide-react';
+import {CalendarDays,Check,ChevronDown,Download,FileSpreadsheet,Filter,Loader2,Save,Search,Upload,X} from 'lucide-react';
 import {readFirstWorksheet} from '@/lib/categoryPanelExcel';
 import {exportSigoMonthlyAverages,exportSigoGeneralMonthlyAverages} from '@/lib/exportSigoMonthlyAverages';
-import {calculateSigoMonthlyAverages,normalizeSigoText as norm,sigoDurationSeconds as durationSeconds} from '@/lib/sigoMonthlyAverages';
+import {calculateSigoMonthlyAverages,effectiveSigoUnvisited,normalizeSigoText as norm,sigoDurationSeconds as durationSeconds} from '@/lib/sigoMonthlyAverages';
 import {SIGO_REASONS} from '@/lib/categorySigoReasons';
 import {sigoHoursColor} from '@/lib/sigoHoursColor';
 import {RedcomSelect} from '@/components/ui/redcom-select';
@@ -13,7 +13,7 @@ import {ColumnFilterPopup} from '@/components/category-panel/CategoryColumnFilte
 import {supabase} from '@/lib/supabaseClient';
 import {errorMessage,notify} from '@/lib/notifications';
 
-type Daily={visit_date:string;seller_name:string;seller_id:number|null;corrected_start:string|null;corrected_end:string|null;reason:string|null;comments:string|null;branch:string;sales_force:string;total_clients:number;visited_clients:number;unvisited_clients:number;first_visit:string|null;last_visit:string|null};
+type Daily={visit_date:string;seller_name:string;seller_id:number|null;corrected_start:string|null;corrected_end:string|null;reason:string|null;comments:string|null;branch:string;sales_force:string;total_clients:number;visited_clients:number;unvisited_clients:number;pdv_considered?:boolean;first_visit:string|null;last_visit:string|null};
 type Person={id:number;name:string;branch:string;role:string;superior:string;force?:string};
 type ImportIssue={
  file:string;name:string;visits:number;skippable:boolean;
@@ -42,7 +42,7 @@ const currentMonth=()=>{const d=new Date();return `${d.getFullYear()}-${String(d
 async function loadSigoRows(month:string,team:{branch:string;force:string}):Promise<Daily[]>{
  const rows:Daily[]=[];let offset=0;
  while(true){
-  let request=supabase.from('category_sigo_daily').select('visit_date,seller_name,seller_id,corrected_start,corrected_end,reason,comments,branch,sales_force,total_clients,visited_clients,unvisited_clients,first_visit,last_visit');
+  let request=supabase.from('category_sigo_daily').select('visit_date,seller_name,seller_id,corrected_start,corrected_end,reason,comments,branch,sales_force,total_clients,visited_clients,unvisited_clients,pdv_considered,first_visit,last_visit');
   request=request.gte('visit_date',month+'-01').lt('visit_date',nextMonth(month)+'-01');
   request=request.eq('branch',team.branch);if(team.force!=='all')request=request.eq('sales_force',team.force);
   const {data,error}=await request.order('visit_date',{ascending:false}).order('seller_name',{ascending:true}).order('sales_force',{ascending:true}).range(offset,offset+999);
@@ -127,8 +127,8 @@ function SigoAuditButton({row}:{row:Daily}){
     <div className="flex items-center justify-between gap-4"><h3 className="text-lg font-semibold">Historial · {row.seller_name}</h3><button type="button" aria-label="Cerrar historial" onClick={()=>setOpen(false)}><X className="h-5 w-5"/></button></div>
     <p className="mt-1 text-xs text-slate-500">{displayDate(row.visit_date)} · {row.sales_force}</p>
     {loading?<p className="py-8 text-sm text-slate-500">Cargando...</p>:!entries.length?<p className="py-8 text-sm text-slate-500">Sin correcciones registradas.</p>:<div className="mt-5 space-y-3">{entries.map(entry=><div key={entry.id} className="rounded-xl border border-slate-200 p-3 text-xs">
-      <div className="font-semibold">{({corrected_start:'Corregir inicio',corrected_end:'Corregir fin',reason:'Motivo',comments:'Comentarios'} as Record<string,string>)[entry.column_name]??entry.column_name}</div>
-      <div className="mt-1 text-slate-600">{entry.old_value??'—'} → {entry.new_value??'—'}</div>
+      <div className="font-semibold">{({corrected_start:'Corregir inicio',corrected_end:'Corregir fin',reason:'Motivo',comments:'Comentarios',pdv_considered:'Consideración PDV'} as Record<string,string>)[entry.column_name]??entry.column_name}</div>
+      <div className="mt-1 text-slate-600">{entry.column_name==='pdv_considered'?(entry.old_value==='true'?'Considerado':'Sin considerar'):(entry.old_value??'—')} → {entry.column_name==='pdv_considered'?(entry.new_value==='true'?'Considerado':'Sin considerar'):(entry.new_value??'—')}</div>
       <div className="mt-2 text-[11px] text-slate-400">{new Date(entry.edited_at).toLocaleString('es-AR')} · {entry.actor_name||('Usuario '+entry.actor_id.slice(0,8)+'…')}</div>
      </div>)}</div>}
    </div>
@@ -231,7 +231,7 @@ function parseReport(matrix:(string|number|boolean|null)[][],personnel:Person[],
  return {rows:[...result.values()].sort((a,b)=>b.visit_date.localeCompare(a.visit_date)||a.seller_name.localeCompare(b.seller_name,'es')),
   issues:[...issues.values()].sort((a,b)=>a.name.localeCompare(b.name,'es'))};
 }
-export default function CategorySigoHistory({branchScope,month:externalMonth,onMonthChange,onDataChanged,globalSelection,onMonthLockChange,allowGeneralExport=false}:{allowGeneralExport?:boolean;branchScope?:{branch:string;force:string;editorRole:string;editorName:string};month?:string;onMonthChange?:(month:string)=>void;onDataChanged?:()=>void;globalSelection?:{month:string;revision:number};onMonthLockChange?:(locked:boolean)=>void}={}){
+export default function CategorySigoHistory({branchScope,month:externalMonth,onMonthChange,onDataChanged,globalSelection,onMonthLockChange,allowGeneralExport=false,allowPdvConsiderations=false}:{allowPdvConsiderations?:boolean;allowGeneralExport?:boolean;branchScope?:{branch:string;force:string;editorRole:string;editorName:string};month?:string;onMonthChange?:(month:string)=>void;onDataChanged?:()=>void;globalSelection?:{month:string;revision:number};onMonthLockChange?:(locked:boolean)=>void}={}){
  const [history,setHistory]=useState<Daily[]>([]);
  const historyCache=useRef(new Map<string,Daily[]>());
  const activeTeamId=useRef('masivos');
@@ -253,6 +253,7 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
  const generalExportLock=useRef(false);
  const canExportGeneral=allowGeneralExport&&!branchScope;
  const [savingCorrection,setSavingCorrection]=useState<string|null>(null);
+ const pdvWriteLock=useRef(false);
  const [missingNames,setMissingNames]=useState<string[]>([]);
  const [importIssues,setImportIssues]=useState<ImportIssue[]>([]);
  const [pendingImport,setPendingImport]=useState<Daily[]|null>(null);
@@ -366,11 +367,11 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
    syncTimer.current=setTimeout(()=>{
     const remaining=localWriteUntil.current-Date.now();
     if(remaining>0){syncTimer.current=setTimeout(()=>{historyCache.current.delete(currentScopeKey);void reloadHistory().catch(()=>{});},remaining+250);}
-    else {historyCache.current.delete(currentScopeKey);void reloadHistory().catch(()=>{});void reloadTeamCounts().catch(()=>{});}
+    else {historyCache.current.delete(currentScopeKey);void reloadHistory().then(()=>onDataChanged?.()).catch(()=>{});void reloadTeamCounts().catch(()=>{});}
    },900);
   }).subscribe();
   return()=>{if(syncTimer.current)clearTimeout(syncTimer.current);void supabase.removeChannel(channel);};
- },[reloadHistory,reloadTeamCounts,selectedBranch,selectedForce,currentScopeKey,branchScope?.branch,branchScope?.force]);
+ },[reloadHistory,reloadTeamCounts,selectedBranch,selectedForce,currentScopeKey,branchScope?.branch,branchScope?.force,onDataChanged]);
  const sellerDetails=useMemo(()=>{
   const map=new Map<string,{code:string;supervisor:string}>();
   for(const seller of personnel.filter(p=>norm(p.role)==='VENDEDOR'&&norm(p.branch)===norm(selectedBranch)&&(selectedForce==='all'||p.force===selectedForce))){
@@ -535,6 +536,7 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
   (branchScope.force==='all'||row.sales_force===branchScope.force)
  );
  const updateCorrection=async(row:Daily,patch:Partial<Pick<Daily,'corrected_start'|'corrected_end'|'reason'|'comments'>>)=>{
+  if(pdvWriteLock.current)return;
   if(preview){notify.error('Guardá o descartá el Excel pendiente antes de editar correcciones.');return;}
   const key=correctionKey(row);
   const next={...row,...patch};
@@ -571,6 +573,35 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
   }else setHistory(prev=>prev.map(item=>correctionKey(item)===key?next:item));
   historyCache.current.delete(currentScopeKey);onDataChanged?.();
   setSavingCorrection(null);
+ };
+ const togglePdvConsideration=async(row:Daily)=>{
+  if(!allowPdvConsiderations||!canEditRow(row)||preview||busy||savingCorrection||pdvWriteLock.current)return;
+  const key=correctionKey(row);
+  const expected=row.pdv_considered===true;
+  const next=!expected;
+  pdvWriteLock.current=true;
+  setSavingCorrection(key);
+  localWriteUntil.current=Date.now()+2200;
+  try{
+   const {data,error}=await supabase.rpc('sigo_update_correction',{
+    p_date:row.visit_date,p_branch:row.branch,p_force:row.sales_force,
+    p_seller:row.seller_name,p_field:'pdv_considered',p_expected:String(expected),p_value:String(next)
+   });
+   if(error)throw error;
+   for(const cacheKey of historyCache.current.keys()){
+    if(cacheKey.startsWith(row.branch+'|')&&cacheKey.endsWith('|'+row.visit_date.slice(0,7)))historyCache.current.delete(cacheKey);
+   }
+   if(!data){
+    await reloadHistory();
+    onDataChanged?.();
+    notify.warning('La consideración cambió en otra sesión. Revisá el valor actualizado.');
+    return;
+   }
+   setHistory(previous=>previous.map(item=>correctionKey(item)===key?{...item,pdv_considered:next}:item));
+   onDataChanged?.();
+   notify.success(next?'PDV considerados para este día.':'Consideración de PDV quitada.');
+  }catch(error){notify.error(errorMessage(error,'No se pudo guardar la consideración de PDV.'));}
+  finally{pdvWriteLock.current=false;setSavingCorrection(null);}
  };
  const dataset=preview??history;
  const branchData=useMemo(()=>dataset.filter(item=>item.branch===selectedBranch),[dataset,selectedBranch]);
@@ -650,7 +681,7 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
  };
  const clearFilters=()=>{setColumnFilters({});closeFilter();};
 
- const totals=useMemo(()=>shown.reduce((a,r)=>({assigned:a.assigned+r.total_clients,visited:a.visited+r.visited_clients,missing:a.missing+r.unvisited_clients}),{assigned:0,visited:0,missing:0}),[shown]);
+ const totals=useMemo(()=>shown.reduce((a,r)=>({assigned:a.assigned+r.total_clients,visited:a.visited+r.visited_clients+(r.unvisited_clients-effectiveSigoUnvisited(r)),missing:a.missing+effectiveSigoUnvisited(r)}),{assigned:0,visited:0,missing:0}),[shown]);
  const months=useMemo(()=>[...new Set([selectedMonth,...scopedData.map(item=>item.visit_date.slice(0,7))])].sort((a,b)=>b.localeCompare(a)),[scopedData,selectedMonth]);
  const effectiveMonth=months.includes(averageMonth)?averageMonth:months[0]??'';
  const monthlyAverages=useMemo(()=>calculateSigoMonthlyAverages(scopedData,personnel,effectiveMonth,{branch:selectedBranch,force:selectedForce}),[scopedData,effectiveMonth,personnel,selectedBranch,selectedForce]);
@@ -672,7 +703,7 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
   }catch(error){notify.error(errorMessage(error,'No se pudo exportar el Excel general.'));}
   finally{generalExportLock.current=false;setExportingGeneral(false);}
  };
- const averageColumns=[{key:'id',label:'Cod vendedor'},{key:'supervisor',label:'Supervisor'},{key:'seller',label:'Vendedor'},{key:'average',label:'Hora promedio'},{key:'daysToConsider',label:'Días a considerar'},{key:'unvisited',label:'PDV sin visitar'}];
+ const averageColumns=[{key:'id',label:'Cod vendedor'},{key:'supervisor',label:'Supervisor'},{key:'seller',label:'Vendedor'},{key:'average',label:'Hora promedio'},{key:'daysToConsider',label:'Días a considerar'},{key:'unvisited',label:'PDV sin visitar (cálculo)'}];
  const averageValue=(item:(typeof monthlyAverages)[number],key:string):string=>{
   if(key==='id')return String(item.id);
   if(key==='supervisor')return item.supervisor;
@@ -796,12 +827,13 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
    <button type="button" role="tab" aria-selected={view==='averages'} onClick={()=>{setView('averages');setActiveColumn(null);}} className={'rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors duration-200 '+(view==='averages'?'bg-slate-950 text-white shadow-sm':'bg-white text-slate-600 hover:bg-slate-100')}>Promedios mensuales</button>
   </div>
   {view==='daily'&&<>
-  <div className="grid grid-cols-2 border-b border-slate-200 md:grid-cols-4">{[['Días registrados',days.length],['Clientes asignados',totals.assigned],['Visitados',totals.visited],['Sin visitar',totals.missing]].map(([label,n])=><div key={label} className="border-r border-slate-100 px-6 py-4"><p className="text-[10px] uppercase text-slate-400">{label}</p><p className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">{Number(n).toLocaleString('es-AR')}</p></div>)}</div>
+  <div className="grid grid-cols-2 border-b border-slate-200 md:grid-cols-4">{[['Días registrados',days.length],['Clientes asignados',totals.assigned],['Visitados (cálculo SIGO)',totals.visited],['Sin visitar (cálculo SIGO)',totals.missing]].map(([label,n])=><div key={label} className="border-r border-slate-100 px-6 py-4"><p className="text-[10px] uppercase text-slate-400">{label}</p><p className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">{Number(n).toLocaleString('es-AR')}</p></div>)}</div>
   <div className="flex flex-wrap gap-3 border-b border-slate-200 p-4">
    {!branchScope&&<RedcomSelect accent="neutral" aria-label="Fuerza de venta" value={selectedForce} onValueChange={value=>{setSelectedForce(value);setAverageMonth('');}} options={[{value:'all',label:'Todas las fuerzas de venta'},...forces.map(force=>({value:force,label:force}))]} className="h-10 min-w-[205px] w-auto rounded-xl text-xs"/>}
    <div className="relative min-w-[230px] flex-1"><Search className="absolute left-3 top-3 h-4 w-4 text-slate-400"/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Buscar vendedor..." className="h-10 w-full rounded-xl border border-slate-200 bg-[#fafbfc] pl-9 pr-3 text-xs outline-none"/></div>
    {!branchScope&&<div className="flex items-center gap-2 text-xs text-slate-600"><span>Mes</span><CategoryMonthPicker label="Mes del histórico" value={selectedMonth} onChange={value=>{setSelectedMonth(value);setAverageMonth('');}}/></div>}
   </div>
+  {scopedData.some(row=>row.pdv_considered)||allowPdvConsiderations?<p className="border-b border-sky-100 bg-sky-50/50 px-5 py-2 text-[11px] text-slate-600"><Check className="mr-1 inline h-3.5 w-3.5 text-sky-700"/> PDV considerados: el valor original se mantiene; para los cálculos cuenta como 0.</p>:null}
   {Object.values(columnFilters).some(values=>values.length>0)&&<div className="flex items-center justify-between border-b border-blue-100 bg-blue-50 px-5 py-2 text-[11px] font-medium text-blue-700"><span><Filter className="mr-1 inline h-3.5 w-3.5"/>Filtros activos · {shown.length} filas</span><button type="button" onClick={clearFilters} className="rounded-lg px-2 py-1 hover:bg-blue-100">Limpiar todos</button></div>}
   {activeColumn&&<ColumnFilterPopup
    label={columns.find(col=>col.key===activeColumn)?.label??activeColumn}
@@ -818,7 +850,7 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
   <div ref={dailyScroll} onScroll={e=>{lastScroll.current.dailyTop=e.currentTarget.scrollTop;lastScroll.current.dailyLeft=e.currentTarget.scrollLeft;}} className="h-[min(78dvh,960px)] min-h-[520px] overflow-y-auto overflow-x-auto overscroll-contain border-t border-t-slate-200"><table className="w-full min-w-[1080px] table-fixed text-left text-[11px] xl:min-w-0">
    <colgroup>{[5,7,9,5,10,6,6,7,6,9,9,10,11].map((width,index)=><col key={columns[index].key} style={{width:width+'%'}}/>)}</colgroup>
     <thead className="sticky top-0 z-20 bg-[#f5f7fa] text-[10px] text-slate-500 shadow-[0_1px_0_#cbd5e1]"><tr>{columns.map(col=><th key={col.key} scope="col" aria-sort={sortColumn===col.key?(sortDirection==='asc'?'ascending':'descending'):'none'} className={"min-w-0 break-words px-1 py-2 font-medium "+(col.key==='correctStart'||col.key==='supervisor'?'border-l-2 border-l-slate-300 ':'')}><button type="button" onClick={event=>openFilter(col.key,event.currentTarget)} className={'flex w-full min-w-0 items-center justify-between gap-1 rounded-md px-0.5 py-1 text-left hover:bg-slate-200 '+(columnFilters[col.key]?.length?'text-blue-600':'')}><span className="min-w-0 break-words">{col.label}</span><ChevronDown className="h-3 w-3 shrink-0"/></button></th>)}</tr></thead>
-   <tbody>{loading?Array.from({length:10},(_,index)=><tr key={'skeleton-'+index} className={index%2?'bg-slate-50':'bg-white'}>{columns.map(column=><td key={column.key} className="px-1.5 py-2.5"><div className="h-6 w-full min-w-[40px] rounded bg-slate-100 animate-pulse motion-reduce:animate-none"/></td>)}</tr>):visibleRows.map((item,i)=><tr key={item.visit_date+'|'+item.seller_name} className={(i>0&&item.visit_date!==shown[i-1].visit_date?'border-t-[3px] border-t-slate-400 ':'border-t border-t-slate-100 ')+(item.reason?.trim()?'bg-amber-50 hover:bg-amber-100/70':i%2?'bg-slate-50/40':'bg-white')}>
+   <tbody>{loading?Array.from({length:10},(_,index)=><tr key={'skeleton-'+index} className={index%2?'bg-slate-50':'bg-white'}>{columns.map(column=><td key={column.key} className="px-1.5 py-2.5"><div className="h-6 w-full min-w-[40px] rounded bg-slate-100 animate-pulse motion-reduce:animate-none"/></td>)}</tr>):visibleRows.map((item,i)=><tr key={correctionKey(item)} className={(i>0&&item.visit_date!==shown[i-1].visit_date?'border-t-[3px] border-t-slate-400 ':'border-t border-t-slate-100 ')+(item.reason?.trim()?'bg-amber-50 hover:bg-amber-100/70':i%2?'bg-slate-50/40':'bg-white')}>
     <td className="break-words px-1.5 py-2.5 font-medium capitalize text-slate-600">{new Intl.DateTimeFormat('es-AR',{month:'long',timeZone:'UTC'}).format(new Date(item.visit_date+'T12:00:00Z'))}</td>
     <td className="whitespace-nowrap px-1.5 py-2.5 font-medium tabular-nums text-slate-600">{displayDate(item.visit_date)}</td>
     <td className="break-words border-l-2 border-l-slate-300 px-1.5 py-2.5 text-slate-700">{sellerDetails.get(norm(item.seller_name))?.supervisor??'—'}</td>
@@ -827,7 +859,10 @@ export default function CategorySigoHistory({branchScope,month:externalMonth,onM
     <td className="px-1.5 py-2.5 font-medium tabular-nums">{item.first_visit??'—'}</td>
     <td className="px-1.5 py-2.5 font-medium tabular-nums">{item.last_visit??'—'}</td>
     <td className="px-1.5 py-2.5"><span className={"inline-flex rounded-lg px-2.5 py-1 font-semibold tabular-nums "+hoursColor(effectiveStart(item),effectiveEnd(item))}>{workedHours(effectiveStart(item),effectiveEnd(item))}</span></td>
-    <td className="px-1.5 py-2.5"><span className={'rounded-lg px-2 py-1 font-semibold tabular-nums '+(item.unvisited_clients?'bg-amber-50 text-amber-700':'bg-emerald-50 text-emerald-700')}>{item.unvisited_clients}</span></td>
+    <td className="px-1.5 py-2.5"><div className="flex flex-wrap items-center gap-1">
+     <span title={item.pdv_considered?'Valor original de SIGO · 0 para los cálculos':undefined} className={'rounded-lg px-2 py-1 font-semibold tabular-nums '+(item.pdv_considered?'bg-sky-100 text-sky-800':item.unvisited_clients?'bg-amber-50 text-amber-700':'bg-emerald-50 text-emerald-700')}>{item.unvisited_clients}</span>
+     {allowPdvConsiderations?<button type="button" aria-pressed={item.pdv_considered===true} aria-label={(item.pdv_considered?'Quitar consideración de PDV':'Considerar PDV')+' · '+item.seller_name+' · '+displayDate(item.visit_date)} title={item.pdv_considered?'Quitar consideración (en los cálculos volverá a '+item.unvisited_clients+')':'Considerar día (0 PDV sin visitar para cálculos)'} disabled={!!preview||busy||!!savingCorrection} onClick={()=>void togglePdvConsideration(item)} className={'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-600 disabled:opacity-50 motion-reduce:transition-none '+(item.pdv_considered?'border-sky-300 bg-sky-100 text-sky-700':'border-slate-200 bg-white text-slate-400 hover:bg-sky-50 hover:text-sky-700')}>{savingCorrection===correctionKey(item)&&pdvWriteLock.current?<Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none"/>:<Check className="h-3.5 w-3.5"/>}</button>:item.pdv_considered?<Check aria-label="Día considerado" className="h-3.5 w-3.5 text-sky-700"/>:null}
+    </div></td>
     <td className="min-w-0 border-l-2 border-l-slate-300 px-1 py-2"><SigoTimeInput value={item.corrected_start} disabled={!!preview||savingCorrection===correctionKey(item)||!canEditRow(item)} onSave={value=>void updateCorrection(item,{corrected_start:value})}/></td>
     <td className="min-w-0 px-1 py-2"><SigoTimeInput value={item.corrected_end} disabled={!!preview||savingCorrection===correctionKey(item)||!canEditRow(item)} onSave={value=>void updateCorrection(item,{corrected_end:value})}/></td>
     <td className="min-w-0 px-1 py-2"><RedcomSelect accent="neutral" aria-label={'Motivo '+item.seller_name+' '+displayDate(item.visit_date)} value={item.reason??'none'} disabled={!!preview||savingCorrection===correctionKey(item)||!canEditRow(item)} onValueChange={value=>void updateCorrection(item,{reason:value==='none'?null:value})} options={[{value:'none',label:'Sin motivo'},...REASONS.map(reason=>({value:reason,label:reason}))]} className={'h-9 w-full min-w-0 rounded-lg px-1.5 text-[11px] '+reasonClass(item.reason)}/></td>
